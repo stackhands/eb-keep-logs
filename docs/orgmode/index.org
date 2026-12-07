@@ -4,21 +4,108 @@
 
 * eb-keep-logs
 
-Keep the logs of EasyBuild builds that a build pipeline would otherwise lose, and keep the pipeline's log tree bounded.
-After a failed build, =eb-keep-logs failed= copies the EasyBuild log and the failing command's own output next to the build's output, where the end of the job does not take them, and closes the copies to other users, because a failed compile line of licensed software can print the licence number.
-=eb-keep-logs rotate= compresses the logs of old runs and removes the oldest runs.
-=eb-keep-logs why= says from the kept logs why a run's builds failed, and =eb-keep-logs history= how a package's builds went run by run.
-Each release is one static binary per architecture that needs nothing but =eb=.
+#+begin_export rst
+.. raw:: html
 
-New here?
-[[file:tutorials/keep-a-failed-build-log.org][Keep a failed build's logs]] runs an EasyBuild build that fails and ends with its log and the compiler's error kept in a directory of your own.
+   <div class="sh-hero">
+     <div class="sh-hero-brand">
+       <img class="sh-hero-mark" src="_static/mark.svg" width="56" height="56" alt="" />
+       <div>
+         <p class="sh-hero-name">eb-keep-logs</p>
+         <p class="sh-hero-sub">Durable EasyBuild failure logs, safe rotation, and module usage analytics</p>
+       </div>
+     </div>
+     <p class="sh-hero-tagline">Preserve failing EasyBuild logs, Meson test logs, and child command stderr before node-local scratch vanishes, redact licensed compile lines to <code>0600</code>, rotate pipeline log trees safely, and summarize active module usage.</p>
+     <div class="sh-hero-pills">
+       <span>Static Zig binary</span>
+       <span>Meson + child stderr</span>
+       <span>0600 .licensed-logs</span>
+       <span>In-place safe rotate</span>
+       <span>why · history · usage</span>
+     </div>
+     <p class="sh-hero-flow">failed eb step  ->  eb-keep-logs failed (0600 + testlog)  ->  why / history / rotate / usage --active</p>
+   </div>
+#+end_export
 
-| You want to                      | Read                                        |
-|----------------------------------+---------------------------------------------|
-| learn by doing, start to finish  | [[file:tutorials/index.org][Tutorials]]     |
-| get one task done                | [[file:howto/index.org][How-to guides]]     |
-| understand why it works this way | [[file:explanation/index.org][Explanation]] |
-| look up a command, file or API   | [[file:reference/index.org][Reference]]     |
+eb-keep-logs captures the diagnostic files that an ephemeral EasyBuild job loses when its node-local scratch disappears, keeps the pipeline's log tree bounded, and turns kept logs and Lmod tracking streams into structured failure and usage summaries.
+Each release is one static Zig binary per architecture that needs nothing on the host except =eb=.
+
+#+begin_src bash
+eb-keep-logs failed --dest /var/log/eb-runs/run-42      # save eb log, Meson testlog, out.txt/err.txt
+eb-keep-logs why /var/log/eb-runs/run-42                # classify why each build line failed
+eb-keep-logs rotate /var/log/eb-runs --compress-days 7  # compress and prune without touching active runs
+#+end_src
+
+** Why eb-keep-logs over stock EasyBuild log flags and cron
+
+For the EasyBuild log alone on a single workstation, =eb --tmp-logdir= plus =eb --last-log= is enough.
+On a Slurm build pipeline using node-local scratch and licensed toolchains, stock flags drop crucial failure files and ad-hoc cron rotation races with running jobs.
+
+| Problem | Stock EasyBuild (=--tmp-logdir=, =--last-log=) and cron | ~eb-keep-logs~ |
+|---------+---------------------------------------------------------+----------------|
+| Failing Meson test logs and child stderr | Stays in ephemeral build scratch and vanishes when the job exits | Saves =meson-logs/testlog.txt= and =run-shell-cmd-output/{out,err}.txt= alongside the EasyBuild log |
+| EasyBuild 5.3+ wrapped =--last-log= paths | Stdout scraping breaks at 80 columns on a pipe | Calls =eb --last-log --output-style=basic= with automatic fallback for =eb < 4.5= |
+| Licensed compile lines | Exposed if copied world-readable | Writes closed (=0600=) and registers paths in =.licensed-logs= |
+| Log tree rotation while builds run | =find ... gzip/rm= races active runs and desyncs manifests | Compresses in place preserving header/owner/mode/mtime and updates =.licensed-logs= |
+| Triage and usage feedback into planning | Manual =grep= across archives | =why=, =history=, =flaky=, and =usage --active= feed [[https://eb-stack.rgoswami.me/][eb-stack]] =stack gap --site= |
+
+Read [[file:explanation/vs-stock-easybuild.org][Why eb-keep-logs over stock EasyBuild log flags and cron]] for the full boundary analysis.
+
+** Choose where to start
+
+| Need | Read |
+|------+------|
+| Capture a failing build's logs in five minutes | [[file:tutorials/keep-a-failed-build-log.org][Keep a failed build's logs]] |
+| Install the static binary or wire it into a CI pipeline | [[file:howto/install.org][Install]], [[file:howto/call-from-a-pipeline.org][Call from a pipeline]] |
+| Triage failures, compare flaky test bundles, or mark licensed logs | [[file:howto/find-why-a-build-failed.org][Find why a build failed]], [[file:howto/compare-flaky-test-bundles.org][Compare flaky bundles]], [[file:howto/mark-licensed-logs.org][Mark licensed logs]] |
+| Rotate a log tree, export Prometheus metrics, or emit syslog events | [[file:howto/rotate-a-log-tree.org][Rotate a log tree]], [[file:howto/export-prometheus-metrics.org][Prometheus metrics]], [[file:howto/emit-syslog-events.org][Syslog events]] |
+| Measure which modules or executables researchers actually use | [[file:howto/who-loaded-a-module.org][Who loaded a module]], [[file:howto/review-unused-software.org][Review unused software]] |
+| Look up CLI flags, JSON schemas, compatibility, or Zig APIs | [[file:reference/cli.org][CLI]], [[file:reference/json-schemas.org][JSON schemas]], [[file:reference/api.org][API]] |
+
+** Documentation map
+
+These pages follow Diátaxis: tutorials for learning, how-to guides for specific tasks, explanation for design and trade-offs, and reference for exact commands, schemas, and APIs.
+
+#+begin_export rst
+.. grid:: 1 1 2 2
+   :gutter: 2
+
+   .. grid-item-card:: Tutorials
+      :link: tutorials/index
+      :link-type: doc
+      :class-card: sd-shadow-sm
+
+      **Learn by doing.** Run a deliberately failing EasyBuild build and inspect the preserved log and compiler error bundle.
+
+   .. grid-item-card:: How-to guides
+      :link: howto/index
+      :link-type: doc
+      :class-card: sd-shadow-sm
+
+      **Solve one task.** Recipes for pipeline wiring, failure triage, flaky test comparison, licensed logs, rotation, metrics, and usage audits.
+
+   .. grid-item-card:: Explanation
+      :link: explanation/index
+      :link-type: doc
+      :class-card: sd-shadow-sm
+
+      **Understand the model.** Compare against stock EasyBuild flags, inspect why ``--last-log`` is queried directly, local time, and live rotation safety.
+
+   .. grid-item-card:: Reference
+      :link: reference/index
+      :link-type: doc
+      :class-card: sd-shadow-sm
+
+      **Look up exact contracts.** Complete CLI reference, JSON output schemas, compatibility notes, and generated Zig API documentation.
+#+end_export
+
+** How eb-keep-logs fits in stackhands
+
+- [[https://stackhands.github.io/eb-pipeline/][eb-pipeline]] calls =eb-keep-logs failed= and =eb-keep-logs rotate= automatically in its failure and cleanup phases.
+- [[site:eessi-arch-guard:index][eessi-arch-guard]] emits Lmod =ModuleUsageTracking= records consumed by =eb-keep-logs usage --active=.
+- [[https://eb-stack.rgoswami.me/][eb-stack]] reads =usage --active= in =eb-stack stack gap --site=.
+- [[site:zig-common:index][zig-common]] provides the in-place gzip, =.licensed-logs= rewrite, and descriptor-checked file primitives.
+- [[https://supersurf.rgoswami.me/][supersurf.rgoswami.me]] walks through the full ~stackhands~ stack alongside EasyBuild and EESSI.
 
 #+begin_export rst
 .. toctree::
