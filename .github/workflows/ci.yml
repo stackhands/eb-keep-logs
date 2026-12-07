@@ -44,12 +44,12 @@ jobs:
             *) echo 'unsupported runner architecture: ${{ runner.arch }}' >&2; exit 1 ;;
           esac
           archive="prometheus-3.7.3.linux-${arch}.tar.gz"
-          curl -fsSLO "https://github.com/prometheus/prometheus/releases/download/v3.7.3/${archive}"
+          curl --proto '=https' --tlsv1.2 -fsSLO "https://github.com/prometheus/prometheus/releases/download/v3.7.3/${archive}"
           echo "${sha}  ${archive}" | sha256sum -c -
           tar -xzf "${archive}"
           sudo install -m 0755 "prometheus-3.7.3.linux-${arch}/promtool" /usr/local/bin/promtool
       - run: zig fmt --check build.zig build.zig.zon src
-      - run: shellcheck -S warning tests/test_cases.sh tests/test_metrics.sh tests/test_why.sh tests/test_json_schemas.sh tests/test_crash_safety.sh tests/test_rotate_fsync_durability.sh tests/lib/check.sh tests/test_report_utf8_safety.sh tests/test_lifecycle_modulerc_safety.sh
+      - run: shellcheck -S warning tests/test_*.sh tests/lib/check.sh
       - run: pip install jsonschema
       - uses: ./.github/actions/install-strace
       - run: zig build test --summary all
