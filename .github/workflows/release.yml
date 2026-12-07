@@ -35,7 +35,7 @@ jobs:
             aarch64) prom_arch=arm64; sha=6af448fa4f3640eb9bd51ce71575689a1ef79843b1cf08ef1fcc7ff9a1928bfd ;;
           esac
           archive="prometheus-3.7.3.linux-${prom_arch}.tar.gz"
-          curl -fsSLO "https://github.com/prometheus/prometheus/releases/download/v3.7.3/${archive}"
+          curl --proto '=https' --tlsv1.2 -fsSLO "https://github.com/prometheus/prometheus/releases/download/v3.7.3/${archive}"
           echo "${sha}  ${archive}" | sha256sum -c -
           tar -xzf "${archive}"
           sudo install -m 0755 "prometheus-3.7.3.linux-${prom_arch}/promtool" /usr/local/bin/promtool
