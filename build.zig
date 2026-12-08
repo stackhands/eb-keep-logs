@@ -68,8 +68,9 @@ pub fn build(b: *std.Build) void {
     // paths are relative, and zig build may be started in a subdirectory.
     // Both run every time, as the cache sees neither their scripts nor the
     // date and tzdata of the host, which the suite compares with.
-    const suite = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec bash tests/test_eb_keep_logs.sh" });
+    const suite = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" TEST_OPS_BIN=\"$1\" exec bash tests/test_eb_keep_logs.sh" });
     suite.addArtifactArg(exe);
+    suite.addArtifactArg(test_ops_exe);
     suite.setCwd(b.path("."));
     suite.expectExitCode(0);
     suite.has_side_effects = true;
@@ -144,7 +145,7 @@ pub fn build(b: *std.Build) void {
     failures_test.expectExitCode(0);
     failures_test.has_side_effects = true;
     const metrics_test = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec bash tests/test_metrics.sh" });
-    metrics_test.addArtifactArg(exe);
+    metrics_test.addArtifactArg(test_ops_exe);
     metrics_test.setCwd(b.path("."));
     metrics_test.expectExitCode(0);
     metrics_test.has_side_effects = true;

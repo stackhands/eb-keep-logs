@@ -728,7 +728,7 @@ done
 check "two rotations without the lock: every list whole" "${race_torn}" ""
 
 if command -v python3 >/dev/null 2>&1; then
-    TOOL_BIN="${tool}" python3 -m unittest "${repo_root}/tests/test_syslog.py" >/dev/null || fails=$((fails + 1))
+    TOOL_BIN="${tool}" TEST_OPS_BIN="${TEST_OPS_BIN:-${tool}}" python3 -m unittest "${repo_root}/tests/test_syslog.py" >/dev/null || fails=$((fails + 1))
 fi
 
 if [ "${fails}" -ne 0 ]; then echo "${fails} failed"; exit 1; fi

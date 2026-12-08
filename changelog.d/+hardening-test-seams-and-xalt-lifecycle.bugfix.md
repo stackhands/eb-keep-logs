@@ -1,0 +1,3 @@
+- Gate `EB_KEEP_LOGS_SYSLOG_CAPTURE` and `EB_KEEP_LOGS_CLOCK` behind the test-ops build option (`-Dtest-ops`), enforce `O_NOFOLLOW` on syslog capture writes, and verify neither hook string appears in release binaries.
+- Populate `hit.time` from numeric XALT epochs (`start_time` / `build_epoch`) so numeric-timestamp records do not emit empty timestamps into `usage` and `lifecycle`, enforce `policy.min_hits` before recency checks, and bound epoch/date arithmetic against float-to-int panics and integer overflow.
+- Free temporary hit slices in `used.scanText` and scratch buffers in `runs.collectRuns`, enforce `--seed` as required in `test-bundle` to match the CLI contract, and remove stale references to the retired repository shell script in docs.
