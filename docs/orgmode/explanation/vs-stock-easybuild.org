@@ -1,0 +1,37 @@
+#+TITLE: Why eb-keep-logs over stock EasyBuild log flags and cron
+#+OPTIONS: toc:nil todo:nil num:nil author:nil title:nil
+#+STARTUP: content
+
+* Why eb-keep-logs over stock EasyBuild log flags and cron
+
+EasyBuild writes a detailed build log and exposes =--tmp-logdir= and =--last-log=.
+On a site pipeline whose jobs build on ephemeral node-local scratch and compile both open and licensed software, those two flags leave four operational gaps.
+
+** When stock EasyBuild flags are enough
+
+For an interactive build on one workstation, or for the EasyBuild log alone when you do not build Meson suites or licensed toolchains, stock EasyBuild is enough:
+set =--tmp-logdir= on durable storage and copy the path =eb --last-log= returns, as EESSI's =EESSI-install-software.sh= does after a failed build.
+
+** Where stock EasyBuild and ad-hoc rotation scripts stop
+
+| Problem | Stock EasyBuild (=--tmp-logdir=, =--last-log=) and shell cron | ~eb-keep-logs~ |
+|---------+---------------------------------------------------------------+----------------|
+| Failing Meson test logs and child command output | The EasyBuild log embeds summary output, while Meson's full =meson-logs/testlog.txt= stays in the node-local build directory and disappears when the Slurm allocation ends | =eb-keep-logs failed= extracts =meson-logs/testlog.txt= plus the failing step's =run-shell-cmd-output/out.txt= and =err.txt= beside the build output before scratch is torn down |
+| EasyBuild 5.3+ line wrapping on =--last-log= | Parsing stdout breaks when EasyBuild folds =Results of the build can be found in...= across 80 columns on a pipe | Calls =eb --last-log --output-style=basic= directly and falls back automatically on EasyBuild versions older than 4.5 |
+| Licensed software compile lines | World-readable logs in =/tmp= or shared build trees can expose licence keys or vendor paths printed on a failed compiler invocation | Copies failed logs closed to other users (=0600=) and records their paths in =.licensed-logs=, keeping that manifest updated during rotation |
+| Rotating a live pipeline log tree | Ad-hoc =find ... -exec gzip= and =rm= races with active runs, loses mtimes, or silently drops =.licensed-logs= entries | =eb-keep-logs rotate= compresses old logs in place preserving gzip header, owner, mode, and mtime, skips active runs, and rewrites =.licensed-logs= atomically |
+| Post-mortem triage and module usage analytics | Manual =grep= across hundreds of compressed log files and raw Lmod syslog lines | =why=, =history=, =flaky=, and =usage --active= answer failure causes, package timelines, and active-software sets consumed by [[https://eb-stack.rgoswami.me/][eb-stack]] =stack gap --site= |
+
+** How ~eb-keep-logs~ fits in stackhands
+
+- [[https://stackhands.github.io/eb-pipeline/][eb-pipeline]] calls =eb-keep-logs failed= after a build line fails and =eb-keep-logs rotate= at the end of a run.
+- [[site:eessi-arch-guard:index][eessi-arch-guard]] emits Lmod =ModuleUsageTracking= records that =eb-keep-logs usage --active= aggregates.
+- [[https://eb-stack.rgoswami.me/][eb-stack]] reads =usage --active= output in =eb-stack stack gap --site= when planning the next stack release.
+- [[site:zig-common:index][zig-common]] provides the descriptor-checked file operations, in-place gzip preserving owner/mode/mtime, and =.licensed-logs= rewrites inside the static binary.
+
+** See also
+
+- [[file:../tutorials/keep-a-failed-build-log.org][Keep a failed build's logs]] for a hands-on walkthrough with a failing EasyBuild build.
+- [[file:why-eb-last-log.org][Why eb-keep-logs asks eb --last-log]] and [[file:rotate-in-use.org][Rotating a tree that a build may be writing to]] for implementation details.
+- [[file:../howto/find-why-a-build-failed.org][Find why a build failed]] and [[file:../howto/who-loaded-a-module.org][See who loaded a module]] for operational recipes.
+- [[https://supersurf.rgoswami.me/][supersurf.rgoswami.me]] for the end-to-end comparison across every ~stackhands~ tool.
