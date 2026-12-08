@@ -4,13 +4,14 @@
 
 * Explanation
 
-These pages say why eb-keep-logs works the way it does: the model behind it, the choices made and the ones turned down.
-Nothing here is a step to follow.
+These pages explain the design, rotation safety invariants, and EasyBuild log-handling details behind eb-keep-logs.
+Start with [[file:vs-stock-easybuild.org][Why eb-keep-logs over stock EasyBuild log flags and cron]] to see what stock EasyBuild flags lose and what eb-keep-logs preserves.
 
 #+begin_export rst
 .. toctree::
    :maxdepth: 1
 
+   vs-stock-easybuild
    why-eb-last-log
    local-time
    rotate-in-use

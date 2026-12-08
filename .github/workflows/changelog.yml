@@ -1,0 +1,14 @@
+name: changelog
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+jobs:
+  draft:
+    uses: stackhands/.github/.github/workflows/changelog-draft.yml@main
