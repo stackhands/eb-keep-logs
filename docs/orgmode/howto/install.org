@@ -36,8 +36,7 @@ Release v0.4.0 is the latest tag.
    #+end_src
 
 The release runs =failed=, =rotate=, =why=, =history=, =failures=, =loads=, =runs=, =used=, =usage=, =pending=, =test-bundle=, =test-compare= and =lifecycle=.
-Release 0.2.1 has the first four only.
-The shell script in the repository runs =failed= and =rotate= only.
+Release 0.2.1 has the first four only; the earlier shell implementation has been replaced by the static Zig binary.
 
 * Install from source
 

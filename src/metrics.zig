@@ -265,9 +265,11 @@ fn envFile(name: []const u8, buf: []u8) ?[]const u8 {
 /// and then jump it while a rotate waits on the metrics lock. Unset, the
 /// stamp is `CLOCK_REALTIME`.
 fn realtimeSeconds() i64 {
-    var path_buf: [sys.path_max]u8 = undefined;
-    if (envFile("EB_KEEP_LOGS_CLOCK=", &path_buf)) |path| {
-        if (clockFile(path)) |stamp| return stamp;
+    if (comptime common.atomic.replaceable) {
+        var path_buf: [sys.path_max]u8 = undefined;
+        if (envFile("EB_KEEP_LOGS_CLOCK=", &path_buf)) |path| {
+            if (clockFile(path)) |stamp| return stamp;
+        }
     }
     var ts: linux.timespec = undefined;
     _ = linux.clock_gettime(.REALTIME, &ts);

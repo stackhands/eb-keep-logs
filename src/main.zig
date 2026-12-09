@@ -712,9 +712,11 @@ fn emitFailedSyslog(
     else
         (a.print("eb-keep-logs failed: no EasyBuild log kept for {s} ({s})", .{ name, reason }) catch return);
 
-    if (c.getenv("EB_KEEP_LOGS_SYSLOG_CAPTURE")) |cap| {
-        captureSyslogFrame(a, t, 4, msgid, params.items, jfields.items, msg, cap);
-        return;
+    if (comptime common.atomic.replaceable) {
+        if (c.getenv("EB_KEEP_LOGS_SYSLOG_CAPTURE")) |cap| {
+            captureSyslogFrame(a, t, 4, msgid, params.items, jfields.items, msg, cap);
+            return;
+        }
     }
     if (!syslog.emitFor(a, syslog_identity, t, 4, msgid, params.items, jfields.items, msg)) {
         warn("cannot emit syslog event", .{});
@@ -742,7 +744,7 @@ fn captureSyslogFrame(
         .rfc5424_tcp => a.print("{d} {s}", .{ payload.len, payload }) catch return,
         else => payload,
     };
-    const fd = sys.openat(fsx.cwd, path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644) catch return;
+    const fd = sys.openat(fsx.cwd, path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .NOFOLLOW = true }, 0o644) catch return;
     defer sys.close(fd);
     sys.writeAll(fd, framed) catch return;
 }

@@ -190,7 +190,17 @@ fn appendHit(gpa: Allocator, hits: *std.ArrayList(Hit), hit: Hit) !void {
     var owned = hit;
     owned.path = try gpa.dupe(u8, hit.path);
     if (hit.module) |module| owned.module = try gpa.dupe(u8, module);
-    if (hit.time.len > 0) owned.time = try gpa.dupe(u8, hit.time);
+    if (hit.time.len > 0) {
+        owned.time = try gpa.dupe(u8, hit.time);
+    } else if (hit.epoch) |ep| {
+        if (std.math.isFinite(ep) and ep >= 0) {
+            if (@floor(ep) == ep and ep <= 9e15) {
+                owned.time = try std.fmt.allocPrint(gpa, "{d}", .{@as(u64, @intFromFloat(ep))});
+            } else {
+                owned.time = try std.fmt.allocPrint(gpa, "{d}", .{ep});
+            }
+        }
+    }
     try hits.append(gpa, owned);
 }
 
@@ -296,6 +306,14 @@ pub fn parseHits(gpa: Allocator, text: []const u8) (Allocator.Error || error{Bad
 
 pub fn scanText(gpa: Allocator, table: *Table, prefix: []const u8, text: []const u8) (Allocator.Error || error{BadJson})!void {
     const hits = try parseHits(gpa, text);
+    defer {
+        for (hits) |hit| {
+            gpa.free(hit.path);
+            if (hit.module) |m| gpa.free(m);
+            if (hit.time.len > 0) gpa.free(hit.time);
+        }
+        gpa.free(hits);
+    }
     for (hits) |hit| {
         if (!underPrefix(prefix, hit.path)) continue;
         try noteHit(gpa, table, hit.kind, hit.path, hit.time, hit.epoch);
@@ -532,4 +550,31 @@ test "the newest numeric JSON time replaces an older textual time" {
         "path=/opt/pkg/bin/x kind=run last=400 count=2\n",
         try formatText(a, "/opt/pkg", &later),
     );
+}
+
+test "numeric JSON start_time populates hit.time and scanText frees temporary hits" {
+    const gpa = std.testing.allocator;
+    const hits = try parseHits(gpa, "{\"userT\":{\"exec_path\":\"/opt/pkg/bin/x\",\"start_time\":300}}");
+    defer {
+        for (hits) |h| {
+            gpa.free(h.path);
+            if (h.module) |m| gpa.free(m);
+            if (h.time.len > 0) gpa.free(h.time);
+        }
+        gpa.free(hits);
+    }
+    try std.testing.expectEqual(@as(usize, 1), hits.len);
+    try std.testing.expectEqualStrings("300", hits[0].time);
+
+    var table = Table.init(gpa);
+    defer {
+        var it = table.iterator();
+        while (it.next()) |kv| {
+            gpa.free(kv.key_ptr.path);
+            if (kv.value_ptr.last_time.len > 0) gpa.free(kv.value_ptr.last_time);
+        }
+        table.deinit();
+    }
+    try scanText(gpa, &table, "/opt/pkg", "{\"userT\":{\"exec_path\":\"/opt/pkg/bin/x\",\"start_time\":300}}\n");
+    try std.testing.expectEqual(@as(usize, 1), table.count());
 }
