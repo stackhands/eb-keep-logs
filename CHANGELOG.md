@@ -2,6 +2,13 @@
 
 <!-- towncrier release notes start -->
 
+## 0.4.2 (2026-12-10)
+
+### Fixes
+
+- `failed` keeps the newest `easybuild-*.log` in `TMP_LOGDIR`, or in `EASYBUILD_TMP_LOGDIR` when `TMP_LOGDIR` is not given, when `eb` is not on `PATH` or `eb --last-log` fails, as when a wrapper runs `eb` in an environment of its own; it reports `eb is not on PATH` only when no such log is there.
+
+
 ## 0.4.1 (2026-12-08)
 
 ### Fixes
