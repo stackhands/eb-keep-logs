@@ -126,6 +126,27 @@ check "no eb on PATH: says so" "$(PATH="${work}/empty" "${tool}" failed 1 NoEb-1
 printf '#!/bin/bash\nexit 3\n' > "${work}/bin/eb"
 check "eb --last-log fails: says so" "$("${tool}" failed 1 Err-1.0 "${work}/logs")" \
     "No EasyBuild log to keep for Err-1.0: eb --last-log exited 3."
+# failed: without eb, the newest session log in TMP_LOGDIR, given or from
+# EASYBUILD_TMP_LOGDIR, is kept; a wrapper ran eb in its own environment
+mkdir -p "${work}/noeb-tmp" "${work}/noeb-empty"
+echo "older session" > "${work}/noeb-tmp/easybuild-old.log"
+touch -d '2026-01-01 00:00:00' "${work}/noeb-tmp/easybuild-old.log"
+echo "configure error: no eb" > "${work}/noeb-tmp/easybuild-abc.log"
+echo "not a session log" > "${work}/noeb-tmp/other.log"
+check "no eb, TMP_LOGDIR: the session log is named" \
+    "$(PATH="${work}/empty" "${tool}" failed 1 NoEbTmp-1.0 "${work}/logs" "${work}/noeb-tmp")" \
+    "Failed build log: ${work}/logs/NoEbTmp-1.0.failed.ebout.log"
+check "no eb, TMP_LOGDIR: the newest session log is kept" \
+    "$(cat "${work}/logs/NoEbTmp-1.0.failed.ebout.log" 2>/dev/null)" "configure error: no eb"
+EASYBUILD_TMP_LOGDIR="${work}/noeb-tmp" PATH="${work}/empty" "${tool}" failed 1 NoEbEnv-1.0 "${work}/logs" >/dev/null
+check "no eb, EASYBUILD_TMP_LOGDIR: the session log is kept" \
+    "$(cat "${work}/logs/NoEbEnv-1.0.failed.ebout.log" 2>/dev/null)" "configure error: no eb"
+check "no eb, no session log in TMP_LOGDIR: says so" \
+    "$(PATH="${work}/empty" "${tool}" failed 1 NoEbNone-1.0 "${work}/logs" "${work}/noeb-empty")" \
+    "No EasyBuild log to keep for NoEbNone-1.0: eb is not on PATH."
+check "eb --last-log fails, TMP_LOGDIR: the session log is kept" \
+    "$("${tool}" failed 1 ErrTmp-1.0 "${work}/logs" "${work}/noeb-tmp")" \
+    "Failed build log: ${work}/logs/ErrTmp-1.0.failed.ebout.log"
 # failed: the build's stdout log and a TMP_LOGDIR under LOGDIR, where EasyBuild
 # writes its own logs at 0644, are closed to others too
 mkdir -p "${work}/run/easybuild-logs/Close-1.0" "${work}/elsewhere"
