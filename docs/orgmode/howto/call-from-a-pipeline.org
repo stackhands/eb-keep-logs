@@ -81,7 +81,7 @@ Each build has =NAME.stdout.log= and its =--tmp-logdir= under =easybuild-logs/=;
 
 | Message                                                                  | Cause                                                                                | What to do                                                       |
 |--------------------------------------------------------------------------+--------------------------------------------------------------------------------------+------------------------------------------------------------------|
-| =No EasyBuild log to keep for NAME: eb is not on PATH.=                  | =eb= is not on the =PATH= =failed= runs with.                                        | Make =eb= available before the loop, for =failed= as for =eb=.   |
+| =No EasyBuild log to keep for NAME: eb is not on PATH.=                  | =eb= is not on the =PATH= =failed= runs with, and the tmp-logdir holds no =easybuild-*.log=. | Give =failed= the =--tmp-logdir= =eb= ran with, or make =eb= available before the loop, for =failed= as for =eb=. |
 | =No EasyBuild log to keep for NAME.=                                     | =eb= wrote no log to the =--tmp-logdir= given to =failed=.                           | Give =eb= and =failed= the same directory.                       |
 | =Failed command output not kept: EASYBUILD_TMPDIR is not set.=           | =EASYBUILD_TMPDIR= is not in the environment of =failed=.                            | Export it at the start of the run.                               |
 | =Failed command output not kept: PATH is not under EASYBUILD_TMPDIR.=    | =eb= used another temporary directory, as when =--tmpdir= is on its command line.    | Set EasyBuild's temporary directory with =EASYBUILD_TMPDIR= only. |
