@@ -484,7 +484,7 @@ fn newestSessionLog(c: Ctx, dir: ?[]const u8) ?[]u8 {
     var it = fsx.DirIter.init(c.gpa, d) catch return null;
     defer it.deinit(c.gpa);
     var best: ?[]u8 = null;
-    var best_mtime: linux.timespec = undefined;
+    var best_mtime: @FieldType(fsx.Stat, "mtime") = undefined;
     while (it.next() catch null) |e| {
         if (!std.mem.startsWith(u8, e.name, "easybuild-") or !std.mem.endsWith(u8, e.name, ".log")) continue;
         const st = fsx.statAt(d, e.name, false) catch continue;
