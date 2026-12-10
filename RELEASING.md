@@ -31,6 +31,9 @@ leaves to a person.
    (`gh attestation verify FILE --repo stackhands/eb-keep-logs`).
 7. Build the tag locally with `zig build -Drelease=true -Dcommit=<7-char sha>
    -Dtarget=x86_64-linux-musl` and compare its sha256 with `SHA256SUMS`.
+   Use the Zig tarball from ziglang.org, which the release workflow installs:
+   conda-forge's Zig of the same version, the one in the `docs` pixi
+   environment, builds a binary with another checksum.
 8. Publish the draft.
 9. Where a site keeps an EasyBuild recipe for eb-keep-logs (none is
    published), update it: version and the checksum of each binary from
