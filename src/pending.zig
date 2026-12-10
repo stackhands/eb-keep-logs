@@ -4,9 +4,9 @@
 //! printed. It does not run eb, and it does not resolve anything itself.
 //!
 //! A dry-run line is `* [ ] PATH (module: NAME)`, and `[F]` and `[R]` still
-//! build. `[x]` is already installed. `--terse` prints `x PATH` or `- PATH`.
-//! A missing-modules line is `* NAME (FILE.eb)`, or with `--terse` one
-//! easyconfig path per line.
+//! build. `[x]` is already installed. Input from `eb --terse` has `x PATH`
+//! or `- PATH` lines. A missing-modules line is `* NAME (FILE.eb)`, or in `eb --terse`
+//! output one easyconfig path per line.
 const std = @import("std");
 const common = @import("zig_common");
 const sys = common.sys;
