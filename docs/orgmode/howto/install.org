@@ -37,6 +37,7 @@ Release v0.4.1 is the latest tag.
 
 The release runs =failed=, =rotate=, =why=, =history=, =failures=, =loads=, =runs=, =used=, =usage=, =pending=, =test-bundle=, =test-compare= and =lifecycle=.
 Release 0.2.1 has the first four only; the earlier shell implementation has been replaced by the static Zig binary.
+Release 0.4.1 and older keep no EasyBuild session log from =failed= when =eb= is not on =PATH=, as in a job that builds through eb-local; 0.4.2 then takes the newest =easybuild-*.log= from =TMP_LOGDIR= or =EASYBUILD_TMP_LOGDIR=.
 
 * Install from source
 
