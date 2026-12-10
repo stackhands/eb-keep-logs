@@ -1,0 +1,1 @@
+The command reference now lists lifecycle in the synopsis, covers every command in the exit-status and error-message tables, and notes that lifecycle reads EB_KEEP_LOGS_NOW; the pending help no longer refers to a --terse option.

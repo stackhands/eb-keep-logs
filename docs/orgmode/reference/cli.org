@@ -22,6 +22,7 @@ eb-keep-logs usage --software DIR --modules DIR [--since EPOCH] [--unused | --ac
 eb-keep-logs pending [--json] FILE
 eb-keep-logs test-bundle --test-id ID --suite-revision REV --eessi-target TARGET --stdout FILE --stderr FILE [--input FILE ...] [--module NAME=PATH ...] --seed SEED --allocation TEXT --binding TEXT --cpu TEXT --gpu TEXT [--out FILE]
 eb-keep-logs test-compare [--json] BUNDLE...
+eb-keep-logs lifecycle --policy FILE [--modulerc-out FILE] [--easyconfigs DIR ...] [--easystack FILE ...] [--eb-stack PATH] [--rebuild-set FILE] [--now EPOCH] [--json] FILE
 eb-keep-logs -h | --help
 eb-keep-logs --version
 #+end_example
@@ -95,7 +96,7 @@ eb-keep-logs --version
 |-----------------------+----------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | =PATH=                | =failed= | Where =eb= is looked up. =eb= runs with the environment =failed= got.                                                                                                                                                                                                                                                                                                                                                |
 | =EASYBUILD_TMPDIR=    | =failed= | A failed command's output is copied only from below this directory, both paths resolved. Unset or empty, it is not copied.                                                                                                                                                                                                                                                                                           |
-| =EB_KEEP_LOGS_NOW=    | =rotate= | The time =rotate= takes as now, in seconds since the epoch: an integer. Unset or empty, it is the current time.                                                                                                                                                                                                                                                                                                      |
+| =EB_KEEP_LOGS_NOW=    | =rotate=, =lifecycle= | The time =rotate= and =lifecycle= take as now, in seconds since the epoch: an integer. Unset or empty, it is the current time. =lifecycle --now= overrides it.                                                                                                                                                                                                                                                                                                      |
 | =EB_PIPELINE_LOG_DIR= | =rotate= | The run that holds this path is left alone: it is the run eb-pipeline writes into. Unset, empty, or a path that does not exist, it changes nothing.                                                                                                                                                                                                                                                                  |
 | =EB_KEEP_LOGS_SYSLOG= | =failed=, =rotate= | Default =--syslog= target (=journald=, =syslog=, =unix:///path=, =journal+unix:///path=, =udp://host:port=, or =tcp://host:port=). Unset or empty, no syslog event is emitted.                                                                                                                                                                                                                                      |
 | =EB_KEEP_LOGS_SYSLOG_PEN= | =failed=, =rotate= | Positive decimal IANA Private Enterprise Number used as the suffix of the RFC 5424 =SD-ID= (=ebKeepLogs@<PEN>=). Unset or empty, defaults to =32473=, the IANA documentation PEN (RFC 5398 and RFC 5424 section 6.3.2) reserved as a placeholder until a site or project PEN is assigned.                                                                                                               |
@@ -106,7 +107,7 @@ eb-keep-logs --version
 
 | Status | Meaning                                                                                                                                                                          |
 |--------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-|      0 | =-h=, =--help= or =--version=, a =failed=, =why= or =history= that accepted its arguments, or a =rotate= that accepted its arguments and did not give up waiting for its lock, whatever it could keep, compress, remove, preview or read: what it could not do is reported, and is no failure. A =why= exits 0 whether or not the run's builds failed, and a =history= whether or not it found a build of the package. |
+|      0 | =-h=, =--help= or =--version=, a =failed=, =why=, =history=, =failures=, =loads=, =runs=, =used=, =usage=, =pending=, =test-bundle=, =test-compare= or =lifecycle= that accepted its arguments, or a =rotate= that accepted its arguments and did not give up waiting for its lock, whatever it could keep, compress, remove, preview or read: what it could not do is reported, and is no failure. A =why= exits 0 whether or not the run's builds failed, and a =history= whether or not it found a build of the package. =used --require-none= exits 2 when it listed any path, and =pending= exits 2, with =pending: PATH is not a dry-run or missing-modules report= on stderr, when its file is not such a report. |
 |      2 | The invocation was refused, with =eb-keep-logs: MESSAGE= on stderr; or no command was given, and the usage is on stdout.                                                         |
 |     75 | Another =rotate= held =ROOT='s lock for longer than =--lock-timeout=, and this =rotate= changed nothing; try again later.                                                          |
 
@@ -118,7 +119,9 @@ eb-keep-logs --version
 | =LOGDIR LOGDIR is not a directory=                              | =LOGDIR= does not name a directory that can be opened.                                        |
 | =rotate needs ROOT=                                             | =rotate= got no =ROOT=, or an empty one.                                                      |
 | =rotate takes one ROOT=                                         | =rotate= got two arguments that are not options.                                              |
-| =unknown option OPTION=                                         | =rotate=, =why= or =history= got an argument starting with =-= that is none of its options.   |
+| =unknown option OPTION=                                         | =rotate=, =why=, =history= or =failures= got an argument starting with =-= that is none of its options. |
+| =PROG does not know 'TOKEN'=                                    | =failed=, =loads=, =runs=, =used=, =usage=, =pending=, =test-bundle=, =test-compare= or =lifecycle= (as =PROG=) got an option it does not have, or an argument it does not take. |
+| =failures takes no positional argument, got 'TOKEN'=            | =failures= got an argument that is not an option.                                             |
 | =ROOT ROOT is not a directory=                                  | =ROOT= does not name a directory that can be opened.                                          |
 | =OPTION needs a number of days=                                 | =--compress-after= is missing, or a value is missing, empty, not decimal digits or too large. |
 | =--delete-after must be later than --compress-after=            | =--delete-after= is not larger than =--compress-after=.                                       |
@@ -518,8 +521,8 @@ With =--json= the document has =schema_version= 1, =kind= ="runs"=, =exec= as gi
 
 =pending [--json] FILE= prints what an EasyBuild dry-run or missing-modules report still has to build.
 A dry-run line is =* [ ] PATH (module: NAME)=, and =[F]= and =[R]= still build. =[x]= is already installed and is not printed.
-=--terse= prints =x PATH= or =- PATH=.
-A missing-modules line is =* NAME (FILE.eb)=, or with =--terse= one easyconfig path on each line.
+The input may be =eb --terse= output, with =x PATH= or =- PATH= lines.
+A missing-modules line is =* NAME (FILE.eb)=, or in =eb --terse= output one easyconfig path on each line.
 Each is one line, =build NAME= or =missing NAME=, in the file's order.
 A report with nothing left prints =nothing to build=; with =--json= the =entries= array is empty.
 The shell script has no =pending=. It does not run =eb=, and it does not resolve dependencies.
@@ -761,11 +764,12 @@ otherwise lose, and keep the pipeline's log tree bounded.
       Print what an EasyBuild dry-run or missing-modules report still has
       to build. A dry-run line is "* [ ] PATH (module: NAME)", and [F] and
       [R] count as still to build; [x] is already installed and is not
-      printed. --terse prints "x PATH" or "- PATH". A missing-modules line
-      is "* NAME (FILE.eb)", or with --terse one easyconfig path on each
-      line. Each is one line, build NAME or missing NAME, in the file's
-      order. A report with nothing left prints nothing to build. Zig build
-      only. It does not run eb, and it does not resolve dependencies.
+      printed. The input may be eb --terse output, with "x PATH" or "- PATH"
+      lines. A missing-modules line is "* NAME (FILE.eb)", or in eb --terse
+      output one easyconfig path on each line. Each is one line, build NAME
+      or missing NAME, in the file's order. A report with nothing left
+      prints nothing to build. Zig build only. It does not run eb, and it
+      does not resolve dependencies.
       --json
           Print one line of JSON instead, with schema_version 1.
       FILE

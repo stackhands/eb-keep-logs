@@ -246,11 +246,12 @@ const usage_text =
     \\      Print what an EasyBuild dry-run or missing-modules report still has
     \\      to build. A dry-run line is "* [ ] PATH (module: NAME)", and [F] and
     \\      [R] count as still to build; [x] is already installed and is not
-    \\      printed. --terse prints "x PATH" or "- PATH". A missing-modules line
-    \\      is "* NAME (FILE.eb)", or with --terse one easyconfig path on each
-    \\      line. Each is one line, build NAME or missing NAME, in the file's
-    \\      order. A report with nothing left prints nothing to build. Zig build
-    \\      only. It does not run eb, and it does not resolve dependencies.
+    \\      printed. The input may be eb --terse output, with "x PATH" or "- PATH"
+    \\      lines. A missing-modules line is "* NAME (FILE.eb)", or in eb --terse
+    \\      output one easyconfig path on each line. Each is one line, build NAME
+    \\      or missing NAME, in the file's order. A report with nothing left
+    \\      prints nothing to build. Zig build only. It does not run eb, and it
+    \\      does not resolve dependencies.
     \\      --json
     \\          Print one line of JSON instead, with schema_version 1.
     \\      FILE
