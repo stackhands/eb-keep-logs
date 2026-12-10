@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TOOL = os.environ.get("TOOL_BIN", str(ROOT / "eb-keep-logs"))
+TOOL = os.environ.get("TEST_OPS_BIN") or os.environ.get("TOOL_BIN", str(ROOT / "eb-keep-logs"))
 
 RFC5424_RE = re.compile(
     r"^<(\d+)>1 "

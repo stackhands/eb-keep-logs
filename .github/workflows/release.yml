@@ -7,6 +7,9 @@ on:
     tags: ["v*"]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   build:
     strategy:
@@ -45,6 +48,8 @@ jobs:
       - name: build
         run: |
           zig build -Drelease=true -Dcommit="${GITHUB_SHA::7}" -Dtarget=${{ matrix.arch }}-linux-musl --prefix out
+          ! grep -aq EB_KEEP_LOGS_SYSLOG_CAPTURE out/bin/eb-keep-logs
+          ! grep -aq EB_KEEP_LOGS_CLOCK out/bin/eb-keep-logs
           want="eb-keep-logs ${GITHUB_REF_NAME#v} "
           zon=$(sed -nE 's/^ *\.version = "([^"]+)".*/\1/p' build.zig.zon)
           if [ "${zon}" != "${GITHUB_REF_NAME#v}" ]; then

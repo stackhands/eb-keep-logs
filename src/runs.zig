@@ -119,7 +119,7 @@ fn collectRuns(gpa: Allocator, text: []const u8, exec: []const u8) (Allocator.Er
     var runs: std.ArrayList(JsonRun) = .empty;
     errdefer runs.deinit(gpa);
     var scratch: std.ArrayList(u8) = .empty;
-    errdefer scratch.deinit(gpa);
+    defer scratch.deinit(gpa);
     var at: usize = 0;
     while (try nextObject(text, at)) |item| {
         at = item.end;
@@ -153,6 +153,7 @@ fn collectRuns(gpa: Allocator, text: []const u8, exec: []const u8) (Allocator.Er
         };
         const when = blk: {
             if (user_t.getPtr("start_time")) |t| {
+                scratch.clearRetainingCapacity();
                 const slice = try scalarText(&scratch, gpa, t.*);
                 break :blk try gpa.dupe(u8, slice);
             }

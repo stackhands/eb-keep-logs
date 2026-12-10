@@ -2,6 +2,33 @@
 
 <!-- towncrier release notes start -->
 
+## 0.4.1 (2026-12-08)
+
+### Fixes
+
+- - Gate `EB_KEEP_LOGS_SYSLOG_CAPTURE` and `EB_KEEP_LOGS_CLOCK` behind the test-ops build option (`-Dtest-ops`), enforce `O_NOFOLLOW` on syslog capture writes, and verify neither hook string appears in release binaries.
+  - Populate `hit.time` from numeric XALT epochs (`start_time` / `build_epoch`) so numeric-timestamp records do not emit empty timestamps into `usage` and `lifecycle`, enforce `policy.min_hits` before recency checks, and bound epoch/date arithmetic against float-to-int panics and integer overflow.
+  - Free temporary hit slices in `used.scanText` and scratch buffers in `runs.collectRuns`, enforce `--seed` as required in `test-bundle` to match the CLI contract, and remove stale references to the retired repository shell script in docs.
+- A long EasyBuild failure line made `why`, `history` and `failures` keep a second copy of that line. A log near the read limit could then run out of memory before the command printed anything. These commands now read the step and the duration from the end of the line, and `why` still prints the first 400 bytes of the message.
+- A long EasyBuild report line can wrap before the record is finished. `pending` dropped that build. A wrapped line is joined, and the next record stays on its own.
+- A numeric JSON time counts toward the newest time `used` prints for a path. The `last` field shows that epoch. A number is printed when the newest hit has no text.
+- The `why` command reads an easyconfig path that EasyBuild wrapped onto the next line. A path folded at 80 columns is joined. A path that already fits on the label line is unchanged.
+- When a sample has a label set, a failed run still increments the counters. `rotate` records its completion time. Quoted label values may contain `\"`, `\\`, `\n` and `}`. A bad escape, a repeated label name, or a value that is not valid UTF-8 leaves the metrics file unchanged. The exposition written back has no labels.
+- `rotate` removes an empty run directory it cannot read once the
+  run is past `--delete-after`. The removal used to stop when opening
+  that directory failed, so the run stayed. An empty directory inside
+  the run is removed too. A run that still contains entries is reported
+  and kept.
+- `why`, `history` and `failures` read a `.gz` log that ends in zero bytes, as `gzip -d` does. Those bytes were read as another gzip member, and the log was refused.
+- eb-keep-logs no longer caps a decoded label value at 4096 bytes or a sample at 64 labels. Both buffers grow with the sample line.
+
+### Miscellaneous
+
+- A shell test checks `history` on a gzip log that ends in zero bytes after its last member.
+  The outcome and the duration are the ones in that log.
+- Add the reusable changelog draft workflow, add workflow timeouts to docs CI, enforce HTTPS TLS 1.2 for promtool downloads, and include all shell test scripts in CI shellcheck.
+
+
 ## 0.4.0 (2026-11-27)
 
 ### Fixes

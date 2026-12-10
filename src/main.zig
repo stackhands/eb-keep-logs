@@ -31,7 +31,7 @@ const Allocator = std.mem.Allocator;
 const tool = "eb-keep-logs";
 /// The version `--version` prints after the tool's name. `.version` in
 /// build.zig.zon names the same one, and a release changes both.
-pub const version = "0.4.0";
+pub const version = "0.4.1";
 
 /// What `-h`, `--help` and no arguments print: the shell script's text,
 /// which tests/test_cases.sh holds the binary to.
@@ -472,6 +472,44 @@ fn lastLog(c: Ctx, tmp_logdir: ?[]const u8) LastLog {
     return .{ .path = c.gpa.dupe(u8, line) catch return .none };
 }
 
+/// The newest EasyBuild session log, easybuild-*.log as EasyBuild names it,
+/// among the regular files directly in `dir`, by mtime and then by name;
+/// null when there is none. For when `eb --last-log` cannot say: a job
+/// shell that runs eb inside a wrapper's own environment has no eb on PATH,
+/// while the session log still sits in the TMP_LOGDIR the wrapper gave it.
+fn newestSessionLog(c: Ctx, dir: ?[]const u8) ?[]u8 {
+    const t = dir orelse return null;
+    const d = fsx.openDir(fsx.cwd, t, true) catch return null;
+    defer sys.close(d);
+    var it = fsx.DirIter.init(c.gpa, d) catch return null;
+    defer it.deinit(c.gpa);
+    var best: ?[]u8 = null;
+    var best_mtime: linux.timespec = undefined;
+    while (it.next() catch null) |e| {
+        if (!std.mem.startsWith(u8, e.name, "easybuild-") or !std.mem.endsWith(u8, e.name, ".log")) continue;
+        const st = fsx.statAt(d, e.name, false) catch continue;
+        if (!st.isReg()) continue;
+        if (best) |b| {
+            const m = st.mtime;
+            const newer = m.sec > best_mtime.sec or (m.sec == best_mtime.sec and (m.nsec > best_mtime.nsec or
+                (m.nsec == best_mtime.nsec and std.mem.order(u8, e.name, std.fs.path.basename(b)) == .gt)));
+            if (!newer) continue;
+        }
+        const path = c.gpa.print("{s}/{s}", .{ std.mem.trimEnd(u8, t, "/"), e.name }) catch continue;
+        if (best) |b| c.gpa.free(b);
+        best = path;
+        best_mtime = st.mtime;
+    }
+    return best;
+}
+
+/// The TMP_LOGDIR `failed` was given, else EASYBUILD_TMP_LOGDIR when set.
+fn tmpLogdir(c: Ctx, explicit: ?[]const u8) ?[]const u8 {
+    if (explicit) |d| return d;
+    const env = c.getenv("EASYBUILD_TMP_LOGDIR") orelse return null;
+    return if (env.len > 0) env else null;
+}
+
 /// The last line of `out` without its newline, or null when it is empty.
 fn lastLine(out: []const u8) ?[]const u8 {
     var s = out;
@@ -712,9 +750,11 @@ fn emitFailedSyslog(
     else
         (a.print("eb-keep-logs failed: no EasyBuild log kept for {s} ({s})", .{ name, reason }) catch return);
 
-    if (c.getenv("EB_KEEP_LOGS_SYSLOG_CAPTURE")) |cap| {
-        captureSyslogFrame(a, t, 4, msgid, params.items, jfields.items, msg, cap);
-        return;
+    if (comptime common.atomic.replaceable) {
+        if (c.getenv("EB_KEEP_LOGS_SYSLOG_CAPTURE")) |cap| {
+            captureSyslogFrame(a, t, 4, msgid, params.items, jfields.items, msg, cap);
+            return;
+        }
     }
     if (!syslog.emitFor(a, syslog_identity, t, 4, msgid, params.items, jfields.items, msg)) {
         warn("cannot emit syslog event", .{});
@@ -742,7 +782,7 @@ fn captureSyslogFrame(
         .rfc5424_tcp => a.print("{d} {s}", .{ payload.len, payload }) catch return,
         else => payload,
     };
-    const fd = sys.openat(fsx.cwd, path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, 0o644) catch return;
+    const fd = sys.openat(fsx.cwd, path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .NOFOLLOW = true }, 0o644) catch return;
     defer sys.close(fd);
     sys.writeAll(fd, framed) catch return;
 }
@@ -828,7 +868,14 @@ fn cmdFailed(c: Ctx, args: []const [:0]const u8) u8 {
     if (std.mem.indexOfNone(u8, status, "0") == null) return 0;
     closeBuildLogs(c, logdir, logdir_s, name, explicit);
 
-    const src_path: ?[]u8 = switch (lastLog(c, explicit)) {
+    const last = lastLog(c, explicit);
+    // When eb cannot name the log, the session log EasyBuild wrote to
+    // TMP_LOGDIR is the one: the newest there.
+    const fallback: ?[]u8 = switch (last) {
+        .path => null,
+        else => newestSessionLog(c, tmpLogdir(c, explicit)),
+    };
+    const src_path: ?[]u8 = if (fallback) |p| p else switch (last) {
         .path => |p| p,
         .no_eb => {
             cli.out("No EasyBuild log to keep for {s}: eb is not on PATH.\n", .{name});

@@ -25,6 +25,7 @@ The pipeline gives each build a log directory of its own, and =failed= asks Easy
 2. =failed= runs =eb --last-log --tmp-logdir=DIR --output-style=basic= and takes the last line it prints as the session log's path.
    The basic output style prints the path whole.
    An =eb= older than 4.5 has no =--output-style= and refuses it, but does not fold either, so when that call fails or prints nothing, =failed= asks again without the option.
+   When =eb= is not on the =PATH= =failed= runs with, as when a wrapper runs =eb= in an environment of its own, or =eb --last-log= fails, =failed= takes the newest =easybuild-*.log= in =DIR=, or in =EASYBUILD_TMP_LOGDIR= when it is given no =DIR=.
 3. =failed= copies the session log next to the build's output, =LOGDIR/NAME.stdout.log=, as =NAME.failed.ebout.log=.
 4. For the command's output, =failed= takes the last =run-shell-cmd-output= path that =NAME.stdout.log= names, which is the command whose error EasyBuild printed.
    When the build's output names none, it takes the last one the session log names, unless the session log records that command as completed successfully: a build that fails its sanity check fails after its last command worked, and that command's output is not the diagnosis.

@@ -192,7 +192,7 @@ const bundle_cli = cli_parse.make(.{
         cli_parse.req("binding"),
         cli_parse.req("cpu"),
         cli_parse.req("gpu"),
-        cli_parse.strict("seed"),
+        cli_parse.req("seed"),
         cli_parse.strict("out"),
         cli_parse.append("input"),
         cli_parse.checked(cli_parse.append("module"), validModule),

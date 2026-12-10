@@ -64,10 +64,14 @@ fn readRegularAll(gpa: Allocator, path: []const u8, label: []const u8) []u8 {
         die("cannot read {s} {s}: {s}", .{ label, path, @errorName(err) });
 }
 
+/// Upper bound on epoch timestamps accepted in lifecycle inputs (~year 9999),
+/// preventing `@intFromFloat` panics and `i64` overflow in date arithmetic.
+const max_epoch_seconds: f64 = 253_402_300_799.0;
+
 fn parseFiniteNonNeg(text: []const u8) ?f64 {
     if (text.len == 0) return null;
     const v = std.fmt.parseFloat(f64, text) catch return null;
-    if (!std.math.isFinite(v) or v < 0) return null;
+    if (!std.math.isFinite(v) or v < 0 or v > max_epoch_seconds) return null;
     return v;
 }
 
@@ -1117,10 +1121,11 @@ pub fn cmdLifecycle(
 
     for (usage_in.packages) |pkg| {
         const easyconfig = arena.print("{s}-{s}.eb", .{ pkg.name, pkg.version }) catch die("out of memory", .{});
-        const idle_days: ?u64 = if (pkg.last_epoch) |le|
-            (if (now_epoch >= le) @as(u64, @intFromFloat(@floor((now_epoch - le) / 86400.0))) else 0)
-        else if (pkg.hits >= policy.min_hits)
-            null
+        const idle_days: ?u64 = if (pkg.hits >= policy.min_hits)
+            (if (pkg.last_epoch) |le|
+                (if (now_epoch >= le) @as(u64, @intFromFloat(@floor((now_epoch - le) / 86400.0))) else 0)
+            else
+                null)
         else
             observed_days;
 
@@ -1255,11 +1260,13 @@ pub fn cmdLifecycle(
 
         if (ent.action == .warn and ent.blocked_reason == null) {
             const d = ent.idle_days.?;
-            const until_forbid = (policy.forbid_after_days - d) + policy.forbid_grace_days;
-            const target_sec = now_sec + @as(i64, @intCast(until_forbid)) * 86400;
+            const until_forbid = (policy.forbid_after_days - d) +| policy.forbid_grace_days;
+            const days_clamped: i64 = @intCast(@min(until_forbid, 3_650_000));
+            const target_sec = now_sec +| (days_clamped * 86400);
             ent.forbid_after = formatUtcDate(arena, target_sec) catch die("out of memory", .{});
         } else if (ent.action == .@"forbid-after") {
-            const target_sec = now_sec + @as(i64, @intCast(policy.forbid_grace_days)) * 86400;
+            const days_clamped: i64 = @intCast(@min(policy.forbid_grace_days, 3_650_000));
+            const target_sec = now_sec +| (days_clamped * 86400);
             ent.forbid_after = formatUtcDate(arena, target_sec) catch die("out of memory", .{});
         }
     }
@@ -1391,4 +1398,13 @@ test "formatModulerc escapes a raw newline in a module name before the comment l
     while (lines.next()) |line| {
         try std.testing.expect(std.mem.eql(u8, line, "app = \"pwned\"") == false);
     }
+}
+
+test "parseFiniteNonNeg rejects overflow-inducing epochs and non-finite inputs" {
+    try std.testing.expect(parseFiniteNonNeg("0") != null);
+    try std.testing.expect(parseFiniteNonNeg("1700000000") != null);
+    try std.testing.expect(parseFiniteNonNeg("1e30") == null);
+    try std.testing.expect(parseFiniteNonNeg("inf") == null);
+    try std.testing.expect(parseFiniteNonNeg("nan") == null);
+    try std.testing.expect(parseFiniteNonNeg("-1") == null);
 }
