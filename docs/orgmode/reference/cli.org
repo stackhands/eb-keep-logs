@@ -11,6 +11,7 @@ See [[file:compatibility.org][Compatibility]] for differences from the retired s
 
 #+begin_example
 eb-keep-logs failed [--syslog TARGET] [--metrics-file PATH] STATUS NAME LOGDIR [TMP_LOGDIR]
+eb-keep-logs run --name NAME --log-dir LOGDIR [--tmp-logdir TMP_LOGDIR] [--syslog TARGET] [--metrics-file PATH] -- COMMAND [ARG...]
 eb-keep-logs rotate ROOT --compress-after DAYS [--delete-after DAYS] [--dry-run] [--lock-timeout SECONDS] [--syslog TARGET] [--metrics-file PATH]
 eb-keep-logs why [RUN | --latest] [--target TARGET] [--package PACKAGE] [--since DATE] [--until DATE] [--root ROOT] [--json]
 eb-keep-logs history PACKAGE [--target TARGET] [--since DATE] [--until DATE] [--failed] [--root ROOT] [--json]
@@ -109,12 +110,19 @@ eb-keep-logs --version
 |--------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 |      0 | =-h=, =--help= or =--version=, a =failed=, =why=, =history=, =failures=, =loads=, =runs=, =used=, =usage=, =pending=, =test-bundle=, =test-compare= or =lifecycle= that accepted its arguments, or a =rotate= that accepted its arguments and did not give up waiting for its lock, whatever it could keep, compress, remove, preview or read: what it could not do is reported, and is no failure. A =why= exits 0 whether or not the run's builds failed, and a =history= whether or not it found a build of the package. =used --require-none= exits 2 when it listed any path, and =pending= exits 2, with =pending: PATH is not a dry-run or missing-modules report= on stderr, when its file is not such a report. |
 |      2 | The invocation was refused, with =eb-keep-logs: MESSAGE= on stderr; or no command was given, and the usage is on stdout.                                                         |
+|      N | =run=: the status =COMMAND= exited with, or 128 plus the number of the signal that ended it; 0 when it succeeded. Its logs were kept as =failed= keeps them when it was not 0. |
 |     75 | Another =rotate= held =ROOT='s lock for longer than =--lock-timeout=, and this =rotate= changed nothing; try again later.                                                          |
 
 | =MESSAGE=                                                       | Cause                                                                                         |
 |-----------------------------------------------------------------+-----------------------------------------------------------------------------------------------|
 | =unknown command 'WORD' (failed, rotate, why, history, failures, loads, runs, used, usage, pending, test-bundle, test-compare, lifecycle, --help)=          | The first argument is none of the commands.                                                   |
 | =failed needs STATUS NAME LOGDIR [TMP_LOGDIR]=                  | =failed= got fewer than three arguments.                                                      |
+| =run needs -- COMMAND after its options=, =run needs a COMMAND after --= | =run= got no =--=, or nothing after it.                                                     |
+| =run needs --name NAME, the easyconfig the command builds=, =run needs --log-dir DIR= | The option is missing.                                                         |
+| =run: --name must be a file name, not 'NAME'= | =NAME= is empty or holds a =/=.                                                               |
+| =run: unknown option 'WORD'; the command comes after --= | =run= got an option it does not have before =--=.                                  |
+| =run: cannot create LOGDIR: ERROR=, =run: cannot write LOGDIR/NAME.stdout.log: ERROR= | =LOGDIR= or the log could not be made.                                       |
+| =run: COMMAND was not found on PATH=                            | =COMMAND= has no =/= and is on no =PATH= directory.                                           |
 | =STATUS must be a number, not 'STATUS'=                         | =STATUS= is empty or holds something other than digits.                                       |
 | =LOGDIR LOGDIR is not a directory=                              | =LOGDIR= does not name a directory that can be opened.                                        |
 | =rotate needs ROOT=                                             | =rotate= got no =ROOT=, or an empty one.                                                      |
@@ -193,6 +201,17 @@ What =failed= cannot do it reports on stderr as =eb-keep-logs: MESSAGE=, and goe
 | =cannot resolve a kept file: ERROR=         | A copy's absolute path could not be found; it is not listed.                                                                                                                                                                                                                   |
 | =cannot list PATH in .licensed-logs: ERROR= | The line could not be appended to =.licensed-logs=.                                                                                                                                                                                                                            |
 | =cannot scan PATH: ERROR=                   | The session log, =NAME.stdout.log= or the meson test log could not be read, or is larger than 1 GiB. Such a session log is still copied, but nothing is taken from it; for such a =NAME.stdout.log=, the session log is searched instead; such a meson test log is still kept. |
+
+*** run
+
+| File                         | Use                                                                                                                       |
+|------------------------------+---------------------------------------------------------------------------------------------------------------------------|
+| =LOGDIR=                     | Created with its parents when missing.                                                                                    |
+| =LOGDIR/NAME.stdout.log=     | Replaced with what =COMMAND= writes to stdout and stderr, which also goes to stdout; mode 0640. |
+
+=COMMAND= is found on =PATH= unless it holds a =/=, and runs with the environment =run= has, its stdout and stderr one stream.
+Ctrl-C and =SIGTERM= reach =COMMAND= through its process group; =run= ignores them, waits for =COMMAND= to end, and keeps its logs.
+When it did not succeed, =run= does what =failed= does with its status, =NAME=, =LOGDIR= and =TMP_LOGDIR=, with the same files and lines, and with =--syslog= and =--metrics-file= passed on.
 
 *** rotate
 
@@ -551,7 +570,7 @@ With =--json= it prints schema_version 1 JSON; without it, a text summary.
 
 *** --help
 
-The usage =-h=, =--help= and no arguments print on stdout, the same from the shell script:
+The usage =-h=, =--help= and no arguments print on stdout:
 
 #+begin_example
 eb-keep-logs: keep the logs of EasyBuild builds that a build pipeline would
@@ -571,6 +590,13 @@ otherwise lose, and keep the pipeline's log tree bounded.
       --metrics-file PATH, --metrics-file=PATH
           Atomically update Prometheus counters for kept logs and bytes.
           Default: none.
+  eb-keep-logs run --name NAME --log-dir LOGDIR [--tmp-logdir TMP_LOGDIR]
+                   [--syslog TARGET] [--metrics-file PATH] -- COMMAND [ARG...]
+      Run COMMAND with its output on stdout and in LOGDIR/NAME.stdout.log,
+      creating LOGDIR. When it fails, keep its logs as `failed` does with
+      its status, NAME, LOGDIR and TMP_LOGDIR. Returns COMMAND's status,
+      or 128 plus the signal that ended it. Ctrl-C and SIGTERM reach
+      COMMAND; eb-keep-logs waits for it and keeps its logs.
   eb-keep-logs rotate ROOT --compress-after DAYS [--delete-after DAYS]
                            [--dry-run] [--lock-timeout SECONDS]
                            [--syslog TARGET] [--metrics-file PATH]

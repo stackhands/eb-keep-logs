@@ -748,6 +748,36 @@ for round in 1 2; do
 done
 check "two rotations without the lock: every list whole" "${race_torn}" ""
 
+# run: a passing command's output goes to stdout and NAME.stdout.log; nothing is kept
+rlogs="${work}/run-logs/deep"
+out=$("${tool}" run --name Bar-2.0 --log-dir "${rlogs}" -- sh -c 'echo built; echo warned >&2')
+check "run: passing command's status" "$?" "0"
+check "run: output on stdout" "${out}" "$(printf 'built\nwarned')"
+check "run: output in NAME.stdout.log" "$(cat "${rlogs}/Bar-2.0.stdout.log")" "$(printf 'built\nwarned')"
+check "run: a pass keeps no EasyBuild log" "$(find "${rlogs}" -name '*.failed.*' | wc -l | tr -d ' ')" "0"
+
+# run: a failing command's status comes back and its EasyBuild log is kept
+mkdir -p "${work}/run-bin" "${work}/run-tmp"
+echo "run: compile error" > "${work}/run-tmp/easybuild-Foo-1.0.log"
+printf '#!/bin/sh\n[ "$1" = --last-log ] && echo %s\n' "${work}/run-tmp/easybuild-Foo-1.0.log" > "${work}/run-bin/eb"
+chmod +x "${work}/run-bin/eb"
+PATH="${work}/run-bin:${PATH}" "${tool}" run --name Foo-1.0-GCC-15.2.0 --log-dir "${rlogs}" -- sh -c 'echo broke; exit 3' >/dev/null
+check "run: failing command's status" "$?" "3"
+check "run: failure keeps the EasyBuild log" "$(cat "${rlogs}/Foo-1.0-GCC-15.2.0.failed.ebout.log" 2>/dev/null)" "run: compile error"
+check "run: failing output is logged" "$(cat "${rlogs}/Foo-1.0-GCC-15.2.0.stdout.log")" "broke"
+
+# run: a signal is 128 plus its number
+"${tool}" run --name Sig-1.0 --log-dir "${rlogs}" -- sh -c 'kill -KILL $$' >/dev/null 2>&1
+check "run: killed command's status" "$?" "137"
+
+# run: usage mistakes are refused
+"${tool}" run --log-dir "${rlogs}" -- true >/dev/null 2>&1
+check "run: --name is required" "$?" "2"
+"${tool}" run --name a/b --log-dir "${rlogs}" -- true >/dev/null 2>&1
+check "run: --name is a file name" "$?" "2"
+"${tool}" run --name X --log-dir "${rlogs}" >/dev/null 2>&1
+check "run: COMMAND is required" "$?" "2"
+
 if command -v python3 >/dev/null 2>&1; then
     TOOL_BIN="${tool}" TEST_OPS_BIN="${TEST_OPS_BIN:-${tool}}" python3 -m unittest "${repo_root}/tests/test_syslog.py" >/dev/null || fails=$((fails + 1))
 fi
