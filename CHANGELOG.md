@@ -2,6 +2,18 @@
 
 <!-- towncrier release notes start -->
 
+## 0.5.0 (2026-12-10)
+
+### Features
+
+- `eb-keep-logs run --name NAME --log-dir LOGDIR -- COMMAND` runs a build with its output on stdout and in `LOGDIR/NAME.stdout.log`, keeps its EasyBuild logs as `failed` does when it fails, and returns its status. A pipeline no longer needs `tee`, `PIPESTATUS` and a second call.
+
+### Documentation
+
+- Every page carries a meta description taken from its first paragraph, and the landing-page strip and keyboard focus rings are readable in the dark theme.
+- The command reference now lists lifecycle in the synopsis, covers every command in the exit-status and error-message tables, and notes that lifecycle reads EB_KEEP_LOGS_NOW; the pending help no longer refers to a --terse option.
+
+
 ## 0.4.2 (2026-12-10)
 
 ### Fixes
