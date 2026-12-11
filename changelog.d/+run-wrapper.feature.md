@@ -1,1 +1,0 @@
-`eb-keep-logs run --name NAME --log-dir LOGDIR -- COMMAND` runs a build with its output on stdout and in `LOGDIR/NAME.stdout.log`, keeps its EasyBuild logs as `failed` does when it fails, and returns its status. A pipeline no longer needs `tee`, `PIPESTATUS` and a second call.
