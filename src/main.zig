@@ -53,6 +53,13 @@ const usage_text =
     \\      --metrics-file PATH, --metrics-file=PATH
     \\          Atomically update Prometheus counters for kept logs and bytes.
     \\          Default: none.
+    \\  eb-keep-logs run --name NAME --log-dir LOGDIR [--tmp-logdir TMP_LOGDIR]
+    \\                   [--syslog TARGET] [--metrics-file PATH] -- COMMAND [ARG...]
+    \\      Run COMMAND with its output on stdout and in LOGDIR/NAME.stdout.log,
+    \\      creating LOGDIR. When it fails, keep its logs as `failed` does with
+    \\      its status, NAME, LOGDIR and TMP_LOGDIR. Returns COMMAND's status,
+    \\      or 128 plus the signal that ended it. Ctrl-C and SIGTERM reach
+    \\      COMMAND; eb-keep-logs waits for it and keeps its logs.
     \\  eb-keep-logs rotate ROOT --compress-after DAYS [--delete-after DAYS]
     \\                           [--dry-run] [--lock-timeout SECONDS]
     \\                           [--syslog TARGET] [--metrics-file PATH]
@@ -836,6 +843,131 @@ const KeepStats = struct {
         }
     }
 };
+
+/// The value of option `name` at `args[at]`, as `--name VALUE` or
+/// `--name=VALUE`; null when `args[at]` is another word.
+fn oom() noreturn {
+    die("out of memory", .{});
+}
+
+fn runOption(args: []const [:0]const u8, at: *usize, comptime name: []const u8) ?[:0]const u8 {
+    const x = args[at.*];
+    if (std.mem.startsWith(u8, x, name ++ "=")) return x[name.len + 1 ..];
+    if (!std.mem.eql(u8, x, name)) return null;
+    if (at.* + 1 >= args.len) die("run: {s} needs a value", .{name});
+    at.* += 1;
+    return args[at.*];
+}
+
+/// `run`: run COMMAND with its output on stdout and in LOGDIR/NAME.stdout.log,
+/// and when it fails keep its EasyBuild logs as `failed` does. Returns the
+/// command's status, or 128 plus the signal that ended it.
+fn cmdRun(c: Ctx, args: []const [:0]const u8) u8 {
+    var arena_state = std.heap.ArenaAllocator.init(c.gpa);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var name: ?[:0]const u8 = null;
+    var log_dir: ?[:0]const u8 = null;
+    var tmp_logdir: ?[:0]const u8 = null;
+    var passed: std.ArrayList([:0]const u8) = .empty;
+    var i: usize = 0;
+    const cmd_at = while (i < args.len) : (i += 1) {
+        const x = args[i];
+        if (std.mem.eql(u8, x, "--")) break i + 1;
+        if (std.mem.eql(u8, x, "-h") or std.mem.eql(u8, x, "--help")) {
+            cli.put(1, usage_text);
+            return 0;
+        }
+        if (runOption(args, &i, "--name")) |v| {
+            name = v;
+        } else if (runOption(args, &i, "--log-dir")) |v| {
+            log_dir = v;
+        } else if (runOption(args, &i, "--tmp-logdir")) |v| {
+            tmp_logdir = v;
+        } else if (runOption(args, &i, "--syslog")) |v| {
+            passed.append(a, std.fmt.allocPrintSentinel(a, "--syslog={s}", .{v}, 0) catch oom()) catch oom();
+        } else if (runOption(args, &i, "--metrics-file")) |v| {
+            passed.append(a, std.fmt.allocPrintSentinel(a, "--metrics-file={s}", .{v}, 0) catch oom()) catch oom();
+        } else die("run: unknown option '{s}'; the command comes after --", .{x});
+    } else die("run needs -- COMMAND after its options", .{});
+    const argv = args[cmd_at..];
+    if (argv.len == 0) die("run needs a COMMAND after --", .{});
+    const nm = name orelse die("run needs --name NAME, the easyconfig the command builds", .{});
+    const dir = log_dir orelse die("run needs --log-dir DIR", .{});
+    if (nm.len == 0 or std.mem.indexOfScalar(u8, nm, '/') != null) die("run: --name must be a file name, not '{s}'", .{nm});
+
+    common.atomic.makedirs(dir) catch |e| die("run: cannot create {s}: {t}", .{ dir, e });
+    const log_path = std.fmt.allocPrint(a, "{s}/{s}.stdout.log", .{ dir, nm }) catch oom();
+    const log_fd = sys.openat(fsx.cwd, log_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o640) catch |e|
+        die("run: cannot write {s}: {t}", .{ log_path, e });
+    defer sys.close(log_fd);
+
+    const exe = (proc.resolveExecutable(a, argv[0], c.env.get("PATH")) catch oom()) orelse
+        die("run: {s} was not found on PATH", .{argv[0]});
+    const exe_z = a.dupeSentinel(u8, exe, 0) catch oom();
+    const cargv = a.allocSentinel(?[*:0]const u8, argv.len, null) catch oom();
+    for (argv, 0..) |w, k| cargv[k] = w.ptr;
+
+    var fds: [2]i32 = undefined;
+    if (linux.errno(linux.pipe2(&fds, .{ .CLOEXEC = true })) != .SUCCESS) die("run: cannot make a pipe", .{});
+    const forked = linux.fork();
+    if (linux.errno(forked) != .SUCCESS) die("run: cannot start {s}", .{argv[0]});
+    const pid: linux.pid_t = @intCast(forked);
+    if (pid == 0) {
+        _ = linux.dup2(fds[1], 1);
+        _ = linux.dup2(fds[1], 2);
+        _ = linux.execve(exe_z, cargv.ptr, c.envp);
+        cli.put(2, "eb-keep-logs: run: cannot execute ");
+        cli.put(2, exe);
+        cli.put(2, "\n");
+        linux.exit(127);
+    }
+    sys.close(fds[1]);
+    // A Ctrl-C or a job's SIGTERM reaches the command's process group; this
+    // process outlives it to keep its logs.
+    var ignore: linux.Sigaction = .{ .handler = .{ .handler = linux.SIG.IGN }, .mask = linux.sigemptyset(), .flags = 0 };
+    _ = linux.sigaction(linux.SIG.INT, &ignore, null);
+    _ = linux.sigaction(linux.SIG.TERM, &ignore, null);
+
+    var buf: [64 * 1024]u8 = undefined;
+    var log_ok = true;
+    while (true) {
+        const n = sys.read(fds[0], &buf) catch break;
+        if (n == 0) break;
+        sys.writeAll(1, buf[0..n]) catch {};
+        if (log_ok) sys.writeAll(log_fd, buf[0..n]) catch |e| {
+            warn("cannot write {s}: {t}; the rest of the output goes to stdout only", .{ log_path, e });
+            log_ok = false;
+        };
+    }
+    sys.close(fds[0]);
+
+    var wstatus: i32 = 0;
+    while (true) {
+        const r = linux.waitpid(pid, &wstatus, 0);
+        switch (linux.errno(r)) {
+            .SUCCESS => break,
+            .INTR => continue,
+            else => die("run: cannot wait for {s}", .{argv[0]}),
+        }
+    }
+    const ws: u32 = @bitCast(wstatus);
+    const status: u8 = if (linux.W.IFEXITED(ws))
+        linux.W.EXITSTATUS(ws)
+    else if (linux.W.IFSIGNALED(ws))
+        @truncate(128 + @backingInt(linux.W.TERMSIG(ws)))
+    else
+        1;
+    if (status == 0) return 0;
+
+    var fargs: std.ArrayList([:0]const u8) = .empty;
+    fargs.appendSlice(a, passed.items) catch oom();
+    fargs.append(a, std.fmt.allocPrintSentinel(a, "{d}", .{status}, 0) catch oom()) catch oom();
+    fargs.appendSlice(a, &.{ nm, dir }) catch oom();
+    if (tmp_logdir) |t| fargs.append(a, t) catch oom();
+    _ = cmdFailed(c, fargs.items);
+    return status;
+}
 
 const failed_cli = cli_parse.make(.{
     .prog = "failed",
@@ -1746,6 +1878,7 @@ pub fn main(init: std.process.Init) u8 {
         return 0;
     }
     if (std.mem.eql(u8, cmd, "failed")) return cmdFailed(c, args[2..]);
+    if (std.mem.eql(u8, cmd, "run")) return cmdRun(c, args[2..]);
     if (std.mem.eql(u8, cmd, "rotate")) return cmdRotate(c, args[2..]);
     if (std.mem.eql(u8, cmd, "why")) return why.cmdWhy(gpa, args[2..]);
     if (std.mem.eql(u8, cmd, "history")) return why.cmdHistory(gpa, args[2..]);

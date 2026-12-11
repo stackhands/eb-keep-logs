@@ -17,6 +17,13 @@ otherwise lose, and keep the pipeline's log tree bounded.
       --metrics-file PATH, --metrics-file=PATH
           Atomically update Prometheus counters for kept logs and bytes.
           Default: none.
+  eb-keep-logs run --name NAME --log-dir LOGDIR [--tmp-logdir TMP_LOGDIR]
+                   [--syslog TARGET] [--metrics-file PATH] -- COMMAND [ARG...]
+      Run COMMAND with its output on stdout and in LOGDIR/NAME.stdout.log,
+      creating LOGDIR. When it fails, keep its logs as `failed` does with
+      its status, NAME, LOGDIR and TMP_LOGDIR. Returns COMMAND's status,
+      or 128 plus the signal that ended it. Ctrl-C and SIGTERM reach
+      COMMAND; eb-keep-logs waits for it and keeps its logs.
   eb-keep-logs rotate ROOT --compress-after DAYS [--delete-after DAYS]
                            [--dry-run] [--lock-timeout SECONDS]
                            [--syslog TARGET] [--metrics-file PATH]
