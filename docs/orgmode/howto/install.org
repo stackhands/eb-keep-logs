@@ -35,9 +35,10 @@ Release v0.4.2 is the latest tag.
    install -m 0755 "$f" eb-keep-logs
    #+end_src
 
-The release runs =failed=, =rotate=, =why=, =history=, =failures=, =loads=, =runs=, =used=, =usage=, =pending=, =test-bundle=, =test-compare= and =lifecycle=.
+The release runs =run=, =failed=, =rotate=, =why=, =history=, =failures=, =loads=, =runs=, =used=, =usage=, =pending=, =test-bundle=, =test-compare= and =lifecycle=.
 Release 0.2.1 has the first four only; the earlier shell implementation has been replaced by the static Zig binary.
 Release 0.4.1 and older keep no EasyBuild session log from =failed= when =eb= is not on =PATH=, as in a job that builds through eb-local; 0.4.2 then takes the newest =easybuild-*.log= from =TMP_LOGDIR= or =EASYBUILD_TMP_LOGDIR=.
+Release 0.4.2 and older have no =run=; 0.5.0 runs a build, keeps its output and, when it fails, keeps its logs as =failed= does.
 
 * Install from source
 
