@@ -1,0 +1,1 @@
+`rotate` creates `ROOT/.eb-keep-logs-rotate.lock` with mode 0600, closes a lock file of the caller's that group or others could open, and refuses one that belongs to another user, exit 2: any user who could open the file could hold the lock and keep every rotation waiting.

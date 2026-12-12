@@ -32,8 +32,9 @@ It is a flock(2) lock, which the kernel lets go once the rotation's processes ha
 
 3. =--lock-timeout 0= does not wait, for a caller content to leave the work to the rotation already running.
 
-=rotate= creates the file when it is missing and leaves it in place.
-A symbolic link, or anything but a regular file, at that name is refused with exit status 2, and a user who may read the file but not write it still takes the lock.
+=rotate= creates the file when it is missing, with mode 0600, and leaves it in place.
+A symbolic link, or anything but a regular file, at that name is refused with exit status 2, and so is a lock file that belongs to another user.
+Whoever can open the file can hold a lock on it for as long as they like, and no rotation runs meanwhile; so the file is the rotating user's alone, and =rotate= closes one of its own that group or others could open.
 
 ** Beside eb-pipeline's lock
 

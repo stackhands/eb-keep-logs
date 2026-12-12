@@ -135,7 +135,7 @@ eb-keep-logs --version
 | =--delete-after must be later than --compress-after=            | =--delete-after= is not larger than =--compress-after=.                                       |
 | =--lock-timeout needs a number of seconds=                      | The value of =--lock-timeout= is missing, or not decimal digits.                              |
 | =EB_KEEP_LOGS_NOW must be seconds since the epoch, not 'VALUE'= | =EB_KEEP_LOGS_NOW= is neither empty nor an integer.                                           |
-| =cannot lock ROOT/.eb-keep-logs-rotate.lock: ERROR=             | The lock file could not be opened, or is a symbolic link or not a regular file.               |
+| =cannot lock ROOT/.eb-keep-logs-rotate.lock: ERROR=             | The lock file could not be opened, is a symbolic link or not a regular file, or belongs to another user (=AccessDenied=). |
 | =cannot read ROOT ROOT=, =cannot read ROOT ROOT: ERROR=         | =ROOT= could not be listed.                                                                   |
 | =why takes one RUN=                                             | =why= got two arguments that are not options.                                                 |
 | =why takes RUN or --latest, not both=                           | =why= got =RUN= and =--latest=.                                                               |

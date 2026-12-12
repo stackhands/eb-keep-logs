@@ -1269,9 +1269,14 @@ fn testKillAt(c: Ctx, step: []const u8) void {
     _ = linux.kill(linux.getpid(), sig);
 }
 
-/// Open `root/.eb-keep-logs-rotate.lock`, created when missing; for reading
-/// when it cannot be opened for writing, by a user who may not write ROOT.
-/// A symbolic link or a file that is not a regular one is refused.
+/// Open `root/.eb-keep-logs-rotate.lock`, created when missing with mode
+/// 0600; for reading when it cannot be opened for writing, as the user's own
+/// file without its write bit or in a ROOT mounted read-only. A symbolic
+/// link or a file that is not a regular one is refused, and so is a lock
+/// file of another user, as `error.AccessDenied`: whoever can open the file
+/// can hold flock(2) on it for as long as they like, and then no rotation
+/// runs, so only this user may be able to open it. A lock file of this
+/// user's that group or others can open is closed to them.
 fn openLock(root: fsx.fd_t) sys.Error!fsx.fd_t {
     const fd = sys.openat(root, rotate_lock, .{
         .ACCMODE = .WRONLY,
@@ -1279,12 +1284,15 @@ fn openLock(root: fsx.fd_t) sys.Error!fsx.fd_t {
         .CREAT = true,
         .NOFOLLOW = true,
         .NONBLOCK = true,
-    }, 0o666) catch |err| switch (err) {
+    }, 0o600) catch |err| switch (err) {
         error.AccessDenied, error.ReadOnly => sys.openat(root, rotate_lock, .{ .NOFOLLOW = true, .NONBLOCK = true }, 0) catch return err,
         else => return err,
     };
     errdefer sys.close(fd);
-    if (!(try fsx.fstat(fd)).isReg()) return error.InvalidArgument;
+    const st = try fsx.fstat(fd);
+    if (!st.isReg()) return error.InvalidArgument;
+    if (st.uid != sys.getuid()) return error.AccessDenied;
+    if (st.perm() & 0o077 != 0) try sys.fchmod(fd, @intCast(st.perm() & 0o700));
     return fd;
 }
 
@@ -2971,6 +2979,28 @@ test "a source over the limit is not kept" {
     const exact = try copyDurable(dir, "exact.log", opened.fd, opened.stat, null, opened.stat.size);
     sys.close(exact);
     try std.testing.expectEqual(opened.stat.size, (try fsx.statAt(dir, "exact.log", false)).size);
+}
+
+test "the rotate lock: no other user can open it" {
+    const gpa = std.testing.allocator;
+    const base = try testDir(gpa, "lock-mode");
+    defer gpa.free(base);
+    defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
+    const dir = try fsx.openDir(fsx.cwd, base, false);
+    defer sys.close(dir);
+
+    const made = try openLock(dir);
+    sys.close(made);
+    try std.testing.expectEqual(@as(u32, 0), (try fsx.statAt(dir, rotate_lock, false)).perm() & 0o077);
+
+    // One left open to everyone is closed to them.
+    try sys.unlinkat(dir, rotate_lock, 0);
+    const open_to_all = try sys.openat(dir, rotate_lock, .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o666);
+    try sys.fchmod(open_to_all, 0o666);
+    sys.close(open_to_all);
+    const again = try openLock(dir);
+    sys.close(again);
+    try std.testing.expectEqual(@as(u32, 0o600), (try fsx.statAt(dir, rotate_lock, false)).perm());
 }
 
 test "writtenRuns: the runs a process has a file in open for writing" {
