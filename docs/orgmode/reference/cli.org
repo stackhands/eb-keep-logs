@@ -33,7 +33,7 @@ eb-keep-logs --version
 | Argument     | Command  | Meaning                                                                                                                                                                                                 |
 |--------------+----------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | =STATUS=     | =failed= | The exit status =eb= returned, in decimal digits. A status of only zeros keeps and changes nothing, once =LOGDIR= has been checked.                                                                     |
-| =NAME=       | =failed= | The easyconfig's name without =.eb=, as in =LOGDIR/NAME.stdout.log=; it names the copies, and without =TMP_LOGDIR= it tells the build's own log from another build's.                                   |
+| =NAME=       | =failed= | The easyconfig's name without =.eb=, as in =LOGDIR/NAME.stdout.log=; it names the copies, and without =TMP_LOGDIR= it tells the build's own log from another build's. It is a file name: not empty, and without a =/=. |
 | =LOGDIR=     | =failed= | The run's directory, which holds =NAME.stdout.log= and gets the copies and =.licensed-logs=; a symbolic link to a directory is followed.                                                                |
 | =TMP_LOGDIR= | =failed= | The =--tmp-logdir= =eb= ran with, passed on to =eb --last-log=. Empty is the same as not given: =eb --last-log= then names the newest log in EasyBuild's default place. When =eb= is not on =PATH= or =eb --last-log= fails, the newest =easybuild-*.log= directly in it, or in =EASYBUILD_TMP_LOGDIR= when it is not given, is the session log. Arguments after it are ignored. |
 | =ROOT=       | =rotate= | The directory that holds the runs. A run is a directory directly under it, not a symbolic link, named =YYYYMMDD_HHMMSS= with a date that exists; everything else under it is left alone.                |
@@ -95,7 +95,7 @@ eb-keep-logs --version
 
 | Variable              | Command  | Meaning                                                                                                                                                                                                                                                                                                                                                                                                              |
 |-----------------------+----------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| =PATH=                | =failed= | Where =eb= is looked up. =eb= runs with the environment =failed= got.                                                                                                                                                                                                                                                                                                                                                |
+| =PATH=                | =failed= | Where =eb= is looked up. =eb= runs with the environment =failed= got. An empty entry is passed over and does not stand for the working directory; unset or empty, =eb= is not on =PATH=. |
 | =EASYBUILD_TMPDIR=    | =failed= | A failed command's output is copied only from below this directory, both paths resolved. Unset or empty, it is not copied.                                                                                                                                                                                                                                                                                           |
 | =EB_KEEP_LOGS_NOW=    | =rotate=, =lifecycle= | The time =rotate= and =lifecycle= take as now, in seconds since the epoch: an integer. Unset or empty, it is the current time. =lifecycle --now= overrides it.                                                                                                                                                                                                                                                                                                      |
 | =EB_PIPELINE_LOG_DIR= | =rotate= | The run that holds this path is left alone: it is the run eb-pipeline writes into. Unset, empty, or a path that does not exist, it changes nothing.                                                                                                                                                                                                                                                                  |
@@ -121,9 +121,10 @@ eb-keep-logs --version
 | =run needs --name NAME, the easyconfig the command builds=, =run needs --log-dir DIR= | The option is missing.                                                         |
 | =run: --name must be a file name, not 'NAME'= | =NAME= is empty or holds a =/=.                                                               |
 | =run: unknown option 'WORD'; the command comes after --= | =run= got an option it does not have before =--=.                                  |
-| =run: cannot create LOGDIR: ERROR=, =run: cannot write LOGDIR/NAME.stdout.log: ERROR= | =LOGDIR= or the log could not be made.                                       |
+| =run: cannot create LOGDIR: ERROR=, =run: cannot write LOGDIR/NAME.stdout.log: ERROR= | =LOGDIR= or the log could not be made, or the log's name is a symbolic link (=SymLink=). |
 | =run: COMMAND was not found on PATH=                            | =COMMAND= has no =/= and is on no =PATH= directory.                                           |
 | =STATUS must be a number, not 'STATUS'=                         | =STATUS= is empty or holds something other than digits.                                       |
+| =NAME must be a file name, not 'NAME'=                          | The =NAME= of =failed= is empty or holds a =/=, which would name a place outside =LOGDIR=.    |
 | =LOGDIR LOGDIR is not a directory=                              | =LOGDIR= does not name a directory that can be opened.                                        |
 | =rotate needs ROOT=                                             | =rotate= got no =ROOT=, or an empty one.                                                      |
 | =rotate takes one ROOT=                                         | =rotate= got two arguments that are not options.                                              |
@@ -135,7 +136,7 @@ eb-keep-logs --version
 | =--delete-after must be later than --compress-after=            | =--delete-after= is not larger than =--compress-after=.                                       |
 | =--lock-timeout needs a number of seconds=                      | The value of =--lock-timeout= is missing, or not decimal digits.                              |
 | =EB_KEEP_LOGS_NOW must be seconds since the epoch, not 'VALUE'= | =EB_KEEP_LOGS_NOW= is neither empty nor an integer.                                           |
-| =cannot lock ROOT/.eb-keep-logs-rotate.lock: ERROR=             | The lock file could not be opened, or is a symbolic link or not a regular file.               |
+| =cannot lock ROOT/.eb-keep-logs-rotate.lock: ERROR=             | The lock file could not be opened, is a symbolic link or not a regular file, or belongs to another user (=AccessDenied=). |
 | =cannot read ROOT ROOT=, =cannot read ROOT ROOT: ERROR=         | =ROOT= could not be listed.                                                                   |
 | =why takes one RUN=                                             | =why= got two arguments that are not options.                                                 |
 | =why takes RUN or --latest, not both=                           | =why= got =RUN= and =--latest=.                                                               |
@@ -165,15 +166,17 @@ eb-keep-logs: another rotate holds the lock ROOT/.eb-keep-logs-rotate.lock; gave
 |--------------------------------------------------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | =LOGDIR/NAME.stdout.log=                         | Read: the last =.../run-shell-cmd-output/DIR/out.txt= path in it names the failed command's output. Closed to others, not through a symbolic link.                                                       |
 | the session log =eb --last-log= names            | Read, and copied to =LOGDIR/NAME.failed.ebout.log=. When =NAME.stdout.log= names no =out.txt=, the last one the session log names is taken, unless the log records that command completing successfully. |
-| =TMP_LOGDIR/easybuild-*.log=                     | When =eb= is not on =PATH= or =eb --last-log= fails or prints nothing: the newest regular file of that name directly in =TMP_LOGDIR=, or in =EASYBUILD_TMP_LOGDIR= without =TMP_LOGDIR=, by modification time, is the session log. |
+| =TMP_LOGDIR/easybuild-*.log=                     | When =eb= is not on =PATH= or =eb --last-log= fails or prints nothing: the newest regular file of that name directly in =TMP_LOGDIR=, or in =EASYBUILD_TMP_LOGDIR= without =TMP_LOGDIR=, by modification time, is the session log. It is not opened through a symbolic link. |
 | =LOGDIR/NAME.failed.ebout.log=                   | The session log.                                                                                                                                                                                         |
 | =LOGDIR/NAME.failed.command-out.txt=, =-err.txt= | The failed command's =out.txt= and, when there is one, =err.txt=, mode 0600. A stream that is a symbolic link is not opened.                                                                             |
-| =LOGDIR/NAME.failed.meson-testlog.txt=           | =meson-logs/testlog.txt= of the last =meson test -C DIR= the session log names, unless every test in it passed.                                                                                          |
+| =LOGDIR/NAME.failed.meson-testlog.txt=           | =meson-logs/testlog.txt= of the last =meson test -C DIR= the session log names, unless every test in it passed; mode 0600. It is taken from inside =DIR= only: neither =meson-logs= nor =testlog.txt= is opened through a symbolic link, and the file is the caller's own and has no other hard link. |
 | =LOGDIR/.licensed-logs=                          | Each copy's absolute path, with symbolic links resolved, is appended unless the list has it.                                                                                                             |
 | =TMP_LOGDIR=                                     | Closed to others, with the regular files directly in it, when it lies below =LOGDIR=.                                                                                                                    |
 
 Each copy is written to a temporary file in =LOGDIR= and renamed over the name, so a copy that fails part way leaves an earlier one as it was.
-A copy takes the source's mode, or the mode and, when permitted, the owner of the file it replaces, without others' bits; the command's streams are mode 0600.
+A copy takes the source's mode less the umask, or the mode and, when permitted, the owner of the file it replaces, without others' bits; the command's streams and the meson test log are mode 0600.
+The temporary file is mode 0600 and gets the copy's mode before it is renamed, so a copy is at no point open to others.
+A source larger than 1 GiB is not copied, whether by its size or by what is read from it: the log area has a quota, and a build tree can hold a sparse or runaway file at a name =failed= keeps.
 A symbolic link, a directory or another file that is not a regular one at a copy's name is not written through: the copy is refused, with =eb-keep-logs: cannot keep LOGDIR/FILE: ERROR= on stderr.
 What =failed= prints on stdout:
 
@@ -189,25 +192,29 @@ What =failed= prints on stdout:
 | =Failed command output not kept: EASYBUILD_TMPDIR is not set.=        | =EASYBUILD_TMPDIR= is unset or empty.                                                                                      |
 | =Failed command output not kept: PATH is not under EASYBUILD_TMPDIR.= | The stream lies elsewhere.                                                                                                 |
 | =Failed command output not kept: PATH belongs to another user.=       | The stream is not the caller's.                                                                                            |
+| =Failed meson test log not kept: cannot open PATH: ERROR.=            | The test log could not be opened: =meson-logs= (=NotDir=) or =testlog.txt= (=SymLink=) is a symbolic link, or the file is not a regular one or not readable. One that does not exist is passed over without a line. |
+| =Failed meson test log not kept: PATH belongs to another user.=       | The test log is not the caller's.                                                                                          |
+| =Failed meson test log not kept: PATH has another name.=              | The test log has more than one hard link.                                                                                  |
 
 =LOGDIR= appears in these lines without its trailing slashes.
 What =failed= cannot do it reports on stderr as =eb-keep-logs: MESSAGE=, and goes on with the rest:
 
 | =MESSAGE=                                   | Cause                                                                                                                                                                                                                                                                          |
 |---------------------------------------------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| =cannot keep LOGDIR/FILE: ERROR=            | The copy could not be written: =LOGDIR= is not writable, or =FILE= is a symbolic link, a directory or not a regular file.                                                                                                                                                      |
-| =cannot stat PATH: ERROR=                   | A copy, =NAME.stdout.log=, =TMP_LOGDIR= or a file in it could not be examined; it is not closed to others.                                                                                                                                                                     |
+| =cannot keep LOGDIR/FILE: ERROR=            | The copy could not be written: =LOGDIR= is not writable, or =FILE= is a symbolic link, a directory or not a regular file. |
+| =cannot keep LOGDIR/FILE: the source is larger than 1073741824 bytes= | The source is larger than 1 GiB; it is not copied, and an earlier copy stays as it was. |
+| =cannot stat PATH: ERROR=                   | =NAME.stdout.log=, =TMP_LOGDIR= or a file in it could not be examined; it is not closed to others. |
 | =cannot close PATH to others: ERROR=        | Its mode could not be changed.                                                                                                                                                                                                                                                 |
 | =cannot resolve a kept file: ERROR=         | A copy's absolute path could not be found; it is not listed.                                                                                                                                                                                                                   |
 | =cannot list PATH in .licensed-logs: ERROR= | The line could not be appended to =.licensed-logs=.                                                                                                                                                                                                                            |
-| =cannot scan PATH: ERROR=                   | The session log, =NAME.stdout.log= or the meson test log could not be read, or is larger than 1 GiB. Such a session log is still copied, but nothing is taken from it; for such a =NAME.stdout.log=, the session log is searched instead; such a meson test log is still kept. |
+| =cannot scan PATH: ERROR=                   | The session log, =NAME.stdout.log= or the meson test log could not be read, or is larger than 1 GiB. Nothing is taken from such a session log, which is still copied when it could not be read but not when it is larger than 1 GiB; for such a =NAME.stdout.log=, the session log is searched instead; such a meson test log is not kept, as it cannot be told from one whose tests passed. |
 
 *** run
 
 | File                         | Use                                                                                                                       |
 |------------------------------+---------------------------------------------------------------------------------------------------------------------------|
 | =LOGDIR=                     | Created with its parents when missing.                                                                                    |
-| =LOGDIR/NAME.stdout.log=     | Replaced with what =COMMAND= writes to stdout and stderr, which also goes to stdout; mode 0640. |
+| =LOGDIR/NAME.stdout.log=     | Replaced with what =COMMAND= writes to stdout and stderr, which also goes to stdout; mode 0640. A symbolic link at that name is not written through: =run= refuses it. |
 
 =COMMAND= is found on =PATH= unless it holds a =/=, and runs with the environment =run= has, its stdout and stderr one stream.
 Ctrl-C and =SIGTERM= reach =COMMAND= through its process group; =run= ignores them, waits for =COMMAND= to end, and keeps its logs.
