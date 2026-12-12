@@ -1081,7 +1081,10 @@ fn cmdFailed(c: Ctx, args: []const [:0]const u8) u8 {
         .none => null,
     };
     defer if (src_path) |p| c.gpa.free(p);
-    const src = if (src_path) |p| fsx.openRegular(fsx.cwd, p, true) catch null else null;
+    // The path `eb --last-log` gives is opened as eb names it. The newest
+    // log found in TMP_LOGDIR was a regular file when it was listed, and is
+    // not opened through a symbolic link put at its name since.
+    const src = if (src_path) |p| fsx.openRegular(fsx.cwd, p, fallback == null) catch null else null;
     if (src == null) {
         cli.out("No EasyBuild log to keep for {s}.\n", .{name});
         emitFailedSyslog(c, syslog_target, status, name, logdir_s, false, 0, false, "no-log");
