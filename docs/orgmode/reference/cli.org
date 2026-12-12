@@ -33,7 +33,7 @@ eb-keep-logs --version
 | Argument     | Command  | Meaning                                                                                                                                                                                                 |
 |--------------+----------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | =STATUS=     | =failed= | The exit status =eb= returned, in decimal digits. A status of only zeros keeps and changes nothing, once =LOGDIR= has been checked.                                                                     |
-| =NAME=       | =failed= | The easyconfig's name without =.eb=, as in =LOGDIR/NAME.stdout.log=; it names the copies, and without =TMP_LOGDIR= it tells the build's own log from another build's.                                   |
+| =NAME=       | =failed= | The easyconfig's name without =.eb=, as in =LOGDIR/NAME.stdout.log=; it names the copies, and without =TMP_LOGDIR= it tells the build's own log from another build's. It is a file name: not empty, and without a =/=. |
 | =LOGDIR=     | =failed= | The run's directory, which holds =NAME.stdout.log= and gets the copies and =.licensed-logs=; a symbolic link to a directory is followed.                                                                |
 | =TMP_LOGDIR= | =failed= | The =--tmp-logdir= =eb= ran with, passed on to =eb --last-log=. Empty is the same as not given: =eb --last-log= then names the newest log in EasyBuild's default place. When =eb= is not on =PATH= or =eb --last-log= fails, the newest =easybuild-*.log= directly in it, or in =EASYBUILD_TMP_LOGDIR= when it is not given, is the session log. Arguments after it are ignored. |
 | =ROOT=       | =rotate= | The directory that holds the runs. A run is a directory directly under it, not a symbolic link, named =YYYYMMDD_HHMMSS= with a date that exists; everything else under it is left alone.                |
@@ -124,6 +124,7 @@ eb-keep-logs --version
 | =run: cannot create LOGDIR: ERROR=, =run: cannot write LOGDIR/NAME.stdout.log: ERROR= | =LOGDIR= or the log could not be made.                                       |
 | =run: COMMAND was not found on PATH=                            | =COMMAND= has no =/= and is on no =PATH= directory.                                           |
 | =STATUS must be a number, not 'STATUS'=                         | =STATUS= is empty or holds something other than digits.                                       |
+| =NAME must be a file name, not 'NAME'=                          | The =NAME= of =failed= is empty or holds a =/=, which would name a place outside =LOGDIR=.    |
 | =LOGDIR LOGDIR is not a directory=                              | =LOGDIR= does not name a directory that can be opened.                                        |
 | =rotate needs ROOT=                                             | =rotate= got no =ROOT=, or an empty one.                                                      |
 | =rotate takes one ROOT=                                         | =rotate= got two arguments that are not options.                                              |

@@ -52,6 +52,7 @@ byte for byte.
 | a copy into LOGDIR fails | error from cp, then the file is still listed and reported | error on stderr; the file is neither listed nor reported |
 | a copy into an existing LOGDIR file fails part way (a full disk) | cp truncates the file first, so the previous bytes are gone | the previous file is left unchanged; nothing is listed or reported |
 | a symbolic link or non-regular file at a destination name in LOGDIR | cp writes through it | refused, reported on stderr |
+| a NAME of `failed` that is empty or holds a `/` | used as it is, so `../x` names copies outside LOGDIR | refused, exit 2 |
 | `rotate`'s lock file | created with mode 0666 less the umask; any user's file is taken | created with mode 0600; another user's file is refused, exit 2, and the caller's own is closed to group and others |
 | a copy into LOGDIR while it is written | cp creates the file with the source's mode less the umask, and chmod closes it to others afterwards | written to a temporary file of mode 0600, which gets the copy's mode, without others' bits, before it has the copy's name |
 | a source larger than 1 GiB | copied | not copied: `eb-keep-logs: cannot keep LOGDIR/FILE: the source is larger than 1073741824 bytes` on stderr |

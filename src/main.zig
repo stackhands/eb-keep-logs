@@ -432,6 +432,12 @@ fn utf8Locale(c: Ctx) bool {
         std.ascii.findIgnoreCase(locale, "UTF8") != null;
 }
 
+/// Whether `s` can name a file directly in a directory: not empty and
+/// without a '/'.
+fn isFileName(s: []const u8) bool {
+    return s.len > 0 and std.mem.findScalar(u8, s, '/') == null;
+}
+
 fn allDigits(s: []const u8) bool {
     if (s.len == 0) return false;
     for (s) |ch| if (!std.ascii.isDigit(ch)) return false;
@@ -920,7 +926,7 @@ fn cmdRun(c: Ctx, args: []const [:0]const u8) u8 {
     if (argv.len == 0) die("run needs a COMMAND after --", .{});
     const nm = name orelse die("run needs --name NAME, the easyconfig the command builds", .{});
     const dir = log_dir orelse die("run needs --log-dir DIR", .{});
-    if (nm.len == 0 or std.mem.indexOfScalar(u8, nm, '/') != null) die("run: --name must be a file name, not '{s}'", .{nm});
+    if (!isFileName(nm)) die("run: --name must be a file name, not '{s}'", .{nm});
 
     common.atomic.makedirs(dir) catch |e| die("run: cannot create {s}: {t}", .{ dir, e });
     const log_path = std.fmt.allocPrint(a, "{s}/{s}.stdout.log", .{ dir, nm }) catch oom();
@@ -1017,6 +1023,9 @@ fn cmdFailed(c: Ctx, args: []const [:0]const u8) u8 {
     const name = pos[1];
     const explicit: ?[]const u8 = if (pos.len >= 4 and pos[3].len > 0) pos[3] else null;
     if (!allDigits(status)) die("STATUS must be a number, not '{s}'", .{status});
+    // NAME names the copies inside LOGDIR; with a '/' it would name a place
+    // outside it.
+    if (!isFileName(name)) die("NAME must be a file name, not '{s}'", .{name});
     const logdir = fsx.openDir(fsx.cwd, pos[2], true) catch die("LOGDIR {s} is not a directory", .{pos[2]});
     defer sys.close(logdir);
     if (metrics_file) |p| if (p.len == 0) die("--metrics-file needs a path", .{});
@@ -3001,6 +3010,13 @@ test "the rotate lock: no other user can open it" {
     const again = try openLock(dir);
     sys.close(again);
     try std.testing.expectEqual(@as(u32, 0o600), (try fsx.statAt(dir, rotate_lock, false)).perm());
+}
+
+test "isFileName" {
+    try std.testing.expect(isFileName("Foo-1.0-GCC-15.2.0"));
+    try std.testing.expect(!isFileName(""));
+    try std.testing.expect(!isFileName("../Foo"));
+    try std.testing.expect(!isFileName("a/b"));
 }
 
 test "writtenRuns: the runs a process has a file in open for writing" {

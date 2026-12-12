@@ -313,6 +313,12 @@ for n in linked dirlinked hard; do
     check "meson testlog, ${n}: says so" "$(printf '%s\n' "${out}" | grep -c '^Failed meson test log not kept: ')" "1"
     check "meson testlog, ${n}: the session log is still kept" "$(count "Tl${n}-1.0.failed.ebout.log")" "1"
 done
+# failed: NAME names files in LOGDIR, never a place outside it
+"${tool}" failed 1 ../escape "${work}/logs" >/dev/null 2>&1
+check "NAME with a slash: refused" "$?" "2"
+check "NAME with a slash: nothing written beside LOGDIR" "$(find "${work}" -maxdepth 1 -name 'escape*' | wc -l | tr -d ' ')" "0"
+"${tool}" failed 1 "" "${work}/logs" >/dev/null 2>&1
+check "empty NAME: refused" "$?" "2"
 # failed: EasyBuild 5.3 and later fold the --last-log path at 80 columns on a
 # pipe, unless --output-style=basic is given
 deep="${work}/tmp/scratch/easybuild/build-logs/20261113_235000/site-zen4/easybuild-logs/Long-1.0-GCC-15.2.0"
