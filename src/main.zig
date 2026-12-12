@@ -438,6 +438,26 @@ fn isFileName(s: []const u8) bool {
     return s.len > 0 and std.mem.findScalar(u8, s, '/') == null;
 }
 
+/// PATH as `eb` is looked up in it: `path_env` without its empty entries, or
+/// null when nothing is left. execvp(3) and the pinned library's `proc.which`
+/// take an empty entry, and an empty PATH, for the working directory, which
+/// would run a file named `eb` from wherever `failed` was started.
+fn searchPath(gpa: Allocator, path_env: []const u8) Allocator.Error!?[]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    var it = std.mem.splitScalar(u8, path_env, ':');
+    while (it.next()) |entry| {
+        if (entry.len == 0) continue;
+        if (out.items.len > 0) try out.append(gpa, ':');
+        try out.appendSlice(gpa, entry);
+    }
+    if (out.items.len == 0) {
+        out.deinit(gpa);
+        return null;
+    }
+    return try out.toOwnedSlice(gpa);
+}
+
 fn allDigits(s: []const u8) bool {
     if (s.len == 0) return false;
     for (s) |ch| if (!std.ascii.isDigit(ch)) return false;
@@ -460,7 +480,8 @@ const LastLog = union(enum) {
 /// option and does not fold, so it is asked again without it when that
 /// fails or prints nothing.
 fn lastLog(c: Ctx, tmp_logdir: ?[]const u8) LastLog {
-    const path_env = c.getenv("PATH") orelse "";
+    const path_env = (searchPath(c.gpa, c.getenv("PATH") orelse "") catch return .none) orelse return .no_eb;
+    defer c.gpa.free(path_env);
     const eb = (proc.which(c.gpa, "eb", path_env) catch return .none) orelse return .no_eb;
     defer c.gpa.free(eb);
     var argv_buf: [4][]const u8 = undefined;
@@ -3017,6 +3038,15 @@ test "isFileName" {
     try std.testing.expect(!isFileName(""));
     try std.testing.expect(!isFileName("../Foo"));
     try std.testing.expect(!isFileName("a/b"));
+}
+
+test "searchPath leaves out the entries that mean the working directory" {
+    const gpa = std.testing.allocator;
+    const path = (try searchPath(gpa, ":/opt/site/bin::/usr/bin:")).?;
+    defer gpa.free(path);
+    try std.testing.expectEqualStrings("/opt/site/bin:/usr/bin", path);
+    try std.testing.expectEqual(@as(?[]u8, null), try searchPath(gpa, ""));
+    try std.testing.expectEqual(@as(?[]u8, null), try searchPath(gpa, "::"));
 }
 
 test "writtenRuns: the runs a process has a file in open for writing" {

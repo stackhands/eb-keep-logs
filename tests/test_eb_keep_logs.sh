@@ -319,6 +319,22 @@ check "NAME with a slash: refused" "$?" "2"
 check "NAME with a slash: nothing written beside LOGDIR" "$(find "${work}" -maxdepth 1 -name 'escape*' | wc -l | tr -d ' ')" "0"
 "${tool}" failed 1 "" "${work}/logs" >/dev/null 2>&1
 check "empty NAME: refused" "$?" "2"
+# failed: an unset or empty PATH, or an empty entry in it, does not make the
+# working directory a place to find eb
+tool_abs=$(realpath "${tool}")
+mkdir -p "${work}/cwd-eb" "${work}/empty"
+printf '#!/bin/bash\ntouch %s/cwd-eb/ran\necho %s/tmp/easybuild-Foo-1.0.log\n' "${work}" "${work}" > "${work}/cwd-eb/eb"
+chmod +x "${work}/cwd-eb/eb"
+check "empty PATH: eb in the working directory is not run" \
+    "$(cd "${work}/cwd-eb" && PATH="" "${tool_abs}" failed 1 CwdEb-1.0 "${work}/logs")" \
+    "No EasyBuild log to keep for CwdEb-1.0: eb is not on PATH."
+check "empty PATH entries: eb in the working directory is not run" \
+    "$(cd "${work}/cwd-eb" && PATH=":${work}/empty::" "${tool_abs}" failed 1 CwdEb-1.0 "${work}/logs")" \
+    "No EasyBuild log to keep for CwdEb-1.0: eb is not on PATH."
+check "unset PATH: eb in the working directory is not run" \
+    "$(cd "${work}/cwd-eb" && env -u PATH "${tool_abs}" failed 1 CwdEb-1.0 "${work}/logs")" \
+    "No EasyBuild log to keep for CwdEb-1.0: eb is not on PATH."
+check "eb in the working directory never ran" "$(ls "${work}/cwd-eb")" "eb"
 # failed: EasyBuild 5.3 and later fold the --last-log path at 80 columns on a
 # pipe, unless --output-style=basic is given
 deep="${work}/tmp/scratch/easybuild/build-logs/20261113_235000/site-zen4/easybuild-logs/Long-1.0-GCC-15.2.0"
