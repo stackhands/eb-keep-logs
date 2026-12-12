@@ -173,7 +173,9 @@ eb-keep-logs: another rotate holds the lock ROOT/.eb-keep-logs-rotate.lock; gave
 | =TMP_LOGDIR=                                     | Closed to others, with the regular files directly in it, when it lies below =LOGDIR=.                                                                                                                    |
 
 Each copy is written to a temporary file in =LOGDIR= and renamed over the name, so a copy that fails part way leaves an earlier one as it was.
-A copy takes the source's mode, or the mode and, when permitted, the owner of the file it replaces, without others' bits; the command's streams and the meson test log are mode 0600.
+A copy takes the source's mode less the umask, or the mode and, when permitted, the owner of the file it replaces, without others' bits; the command's streams and the meson test log are mode 0600.
+The temporary file is mode 0600 and gets the copy's mode before it is renamed, so a copy is at no point open to others.
+A source larger than 1 GiB is not copied, whether by its size or by what is read from it: the log area has a quota, and a build tree can hold a sparse or runaway file at a name =failed= keeps.
 A symbolic link, a directory or another file that is not a regular one at a copy's name is not written through: the copy is refused, with =eb-keep-logs: cannot keep LOGDIR/FILE: ERROR= on stderr.
 What =failed= prints on stdout:
 
@@ -198,12 +200,13 @@ What =failed= cannot do it reports on stderr as =eb-keep-logs: MESSAGE=, and goe
 
 | =MESSAGE=                                   | Cause                                                                                                                                                                                                                                                                          |
 |---------------------------------------------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| =cannot keep LOGDIR/FILE: ERROR=            | The copy could not be written: =LOGDIR= is not writable, or =FILE= is a symbolic link, a directory or not a regular file.                                                                                                                                                      |
-| =cannot stat PATH: ERROR=                   | A copy, =NAME.stdout.log=, =TMP_LOGDIR= or a file in it could not be examined; it is not closed to others.                                                                                                                                                                     |
+| =cannot keep LOGDIR/FILE: ERROR=            | The copy could not be written: =LOGDIR= is not writable, or =FILE= is a symbolic link, a directory or not a regular file. |
+| =cannot keep LOGDIR/FILE: the source is larger than 1073741824 bytes= | The source is larger than 1 GiB; it is not copied, and an earlier copy stays as it was. |
+| =cannot stat PATH: ERROR=                   | =NAME.stdout.log=, =TMP_LOGDIR= or a file in it could not be examined; it is not closed to others. |
 | =cannot close PATH to others: ERROR=        | Its mode could not be changed.                                                                                                                                                                                                                                                 |
 | =cannot resolve a kept file: ERROR=         | A copy's absolute path could not be found; it is not listed.                                                                                                                                                                                                                   |
 | =cannot list PATH in .licensed-logs: ERROR= | The line could not be appended to =.licensed-logs=.                                                                                                                                                                                                                            |
-| =cannot scan PATH: ERROR=                   | The session log, =NAME.stdout.log= or the meson test log could not be read, or is larger than 1 GiB. Such a session log is still copied, but nothing is taken from it; for such a =NAME.stdout.log=, the session log is searched instead; such a meson test log is not kept, as it cannot be told from one whose tests passed. |
+| =cannot scan PATH: ERROR=                   | The session log, =NAME.stdout.log= or the meson test log could not be read, or is larger than 1 GiB. Nothing is taken from such a session log, which is still copied when it could not be read but not when it is larger than 1 GiB; for such a =NAME.stdout.log=, the session log is searched instead; such a meson test log is not kept, as it cannot be told from one whose tests passed. |
 
 *** run
 

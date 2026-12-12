@@ -375,9 +375,15 @@ const usage_text =
     \\
 ;
 
-/// Largest log read whole for scanning; a larger log is copied but not
-/// scanned for the command output or meson paths.
+/// Largest log read whole for scanning; a larger log is not scanned for the
+/// command output or meson paths.
 const scan_limit: usize = 1 << 30;
+
+/// Largest file `failed` copies into LOGDIR, in bytes, 1 GiB: the log area is
+/// under a quota, and a build tree can hold a sparse or runaway file at a
+/// name `failed` keeps. A larger source is refused and what LOGDIR already
+/// holds at that name stays.
+const keep_limit: u64 = 1 << 30;
 
 fn die(comptime fmt: []const u8, args: anytype) noreturn {
     cli.die(tool, fmt, args);
@@ -552,7 +558,17 @@ fn listKept(c: Ctx, logdir: fsx.fd_t, kept: fsx.fd_t) void {
 /// A short write leaves an existing file as it was: the pinned library's
 /// `fsx.copyTo` truncates the destination before the copy finishes, so a
 /// full disk would destroy a log that was already kept.
-fn copyDurable(dir: fsx.fd_t, name: []const u8, src: fsx.fd_t, src_stat: fsx.Stat) sys.Error!fsx.fd_t {
+///
+/// The temporary file is mode 0600 while it fills and gets its final mode
+/// before the rename, so no other user can read the content at any point:
+/// `closed_mode`, or when that is null the mode of the file it replaces, else
+/// the source's mode less the umask, without others' bits (chmod o-rwx).
+///
+/// A source of more than `limit` bytes is `error.TooLarge`, by its size and
+/// by the bytes read, so one that grows during the copy or reports a size
+/// that is not its own cannot pass.
+fn copyDurable(dir: fsx.fd_t, name: []const u8, src: fsx.fd_t, src_stat: fsx.Stat, closed_mode: ?u32, limit: u64) (sys.Error || error{TooLarge})!fsx.fd_t {
+    if (src_stat.size > limit) return error.TooLarge;
     const existing: ?fsx.Stat = fsx.statAt(dir, name, false) catch |err| switch (err) {
         error.NotFound => null,
         else => |e| return e,
@@ -571,18 +587,22 @@ fn copyDurable(dir: fsx.fd_t, name: []const u8, src: fsx.fd_t, src_stat: fsx.Sta
         .CREAT = true,
         .EXCL = true,
         .NOFOLLOW = true,
-    }, if (existing != null) 0o600 else @intCast(src_stat.mode & 0o777));
+    }, 0o600);
     var done = false;
     errdefer {
         sys.close(fd);
         if (!done) sys.unlinkat(dir, tmp, 0) catch {};
     }
     var buf: [64 * 1024]u8 = undefined;
+    var copied: u64 = 0;
     while (true) {
         const n = try sys.read(src, &buf);
         if (n == 0) break;
+        copied += n;
+        if (copied > limit) return error.TooLarge;
         try sys.writeAll(fd, buf[0..n]);
     }
+    var mode: u32 = src_stat.mode & 0o777 & ~processUmask();
     if (existing) |st| {
         const now = try fsx.fstat(fd);
         if (now.uid != st.uid or now.gid != st.gid) {
@@ -591,8 +611,9 @@ fn copyDurable(dir: fsx.fd_t, name: []const u8, src: fsx.fd_t, src_stat: fsx.Sta
                 else => |e| return e,
             };
         }
-        try sys.fchmod(fd, @intCast(st.perm()));
+        mode = st.perm();
     }
+    try sys.fchmod(fd, @intCast(closed_mode orelse (mode & ~@as(u32, 0o007))));
     try sys.fsync(fd);
     try sys.renameat(dir, tmp, dir, name);
     done = true;
@@ -600,23 +621,28 @@ fn copyDurable(dir: fsx.fd_t, name: []const u8, src: fsx.fd_t, src_stat: fsx.Sta
     return fd;
 }
 
-/// Copy an open file into LOGDIR as `name`, set its mode to `closed_mode`
-/// or, when that is null, take others' bits off the copy's own mode (chmod
-/// o-rwx), and list it. Return the written byte count, or null when the copy
-/// failed.
-fn keep(c: Ctx, logdir: fsx.fd_t, logdir_s: []const u8, src: fsx.fd_t, src_stat: fsx.Stat, name: []const u8, comptime closed_mode: ?u32) ?u64 {
-    const fd = copyDurable(logdir, name, src, src_stat) catch |err| {
-        warn("cannot keep {s}/{s}: {t}", .{ logdir_s, name, err });
+/// The process umask. umask(2) only reads it by setting another, so it is
+/// set to 077 and back: a file another thread created in between would be
+/// closed to group and others, never opened to them.
+fn processUmask() u32 {
+    const old = linux.syscall1(.umask, 0o077);
+    _ = linux.syscall1(.umask, old);
+    return @intCast(old & 0o777);
+}
+
+/// Copy an open file into LOGDIR as `name`, with mode `closed_mode` or, when
+/// that is null, the copy's own mode without others' bits (chmod o-rwx), and
+/// list it. A source larger than `keep_limit` is not kept. Return the
+/// written byte count, or null when the copy failed.
+fn keep(c: Ctx, logdir: fsx.fd_t, logdir_s: []const u8, src: fsx.fd_t, src_stat: fsx.Stat, name: []const u8, closed_mode: ?u32) ?u64 {
+    const fd = copyDurable(logdir, name, src, src_stat, closed_mode, keep_limit) catch |err| {
+        switch (err) {
+            error.TooLarge => warn("cannot keep {s}/{s}: the source is larger than {d} bytes", .{ logdir_s, name, keep_limit }),
+            else => warn("cannot keep {s}/{s}: {t}", .{ logdir_s, name, err }),
+        }
         return null;
     };
     defer sys.close(fd);
-    // As chmod o-rwx fails and leaves the mode when the file cannot be
-    // read: a copy whose mode is unknown is not set to 000.
-    const mode: ?u32 = if (closed_mode) |m| m else if (fsx.fstat(fd)) |st| st.perm() & ~@as(u32, 0o007) else |err| blk: {
-        warn("cannot stat {s}/{s}: {t}", .{ logdir_s, name, err });
-        break :blk null;
-    };
-    if (mode) |m| sys.fchmod(fd, @intCast(m)) catch |err| warn("cannot close {s}/{s} to others: {t}", .{ logdir_s, name, err });
     listKept(c, logdir, fd);
     return @intCast((fsx.fstat(fd) catch return 0).size);
 }
@@ -2783,7 +2809,7 @@ test "a failed copy does not replace a log already kept" {
     const ign: linux.Sigaction = .{ .handler = .{ .handler = linux.SIG.IGN }, .mask = linux.sigemptyset(), .flags = 0 };
     var prev: linux.Sigaction = undefined;
     _ = linux.sigaction(.XFSZ, &ign, &prev);
-    if (copyDurable(dir, "kept.log", opened.fd, opened.stat)) |fd| sys.close(fd) else |_| {}
+    if (copyDurable(dir, "kept.log", opened.fd, opened.stat, null, keep_limit)) |fd| sys.close(fd) else |_| {}
     _ = linux.sigaction(.XFSZ, &prev, null);
     _ = linux.prlimit(0, .FSIZE, &old, null);
 
@@ -2862,6 +2888,89 @@ test "openTestlog: only a file inside the build directory" {
     try sys.unlinkat(dir, "build/meson-logs", linux.AT.REMOVEDIR);
     try std.testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.symlinkat("../other", dir, "build/meson-logs")));
     try std.testing.expectError(error.NotDir, openTestlog(build));
+}
+
+/// Whether a temporary file of `copyDurable` is left in `dir`.
+fn leftTemporary(gpa: Allocator, dir: fsx.fd_t) !bool {
+    const again = try fsx.openDir(dir, ".", false);
+    defer sys.close(again);
+    var it = try fsx.DirIter.init(gpa, again);
+    defer it.deinit(gpa);
+    while (try it.next()) |e| if (std.mem.endsWith(u8, e.name, ".tmp")) return true;
+    return false;
+}
+
+test "a kept copy is closed to others before it has its name" {
+    const gpa = std.testing.allocator;
+    const base = try testDir(gpa, "copy-mode");
+    defer gpa.free(base);
+    defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
+    const dir = try fsx.openDir(fsx.cwd, base, false);
+    defer sys.close(dir);
+    const srcfd = try sys.openat(dir, "src", .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o644);
+    try sys.writeAll(srcfd, "DATA\n");
+    try sys.fchmod(srcfd, 0o644);
+    sys.close(srcfd);
+    const opened = try fsx.openRegular(dir, "src", false);
+    defer sys.close(opened.fd);
+
+    // The source's mode less the umask, without others' bits.
+    const own = try copyDurable(dir, "own.log", opened.fd, opened.stat, null, keep_limit);
+    sys.close(own);
+    try std.testing.expectEqual(@as(u32, 0o640) & ~processUmask(), (try fsx.statAt(dir, "own.log", false)).perm());
+
+    rewind(opened.fd);
+    const closed = try copyDurable(dir, "closed.log", opened.fd, opened.stat, 0o600, keep_limit);
+    sys.close(closed);
+    try std.testing.expectEqual(@as(u32, 0o600), (try fsx.statAt(dir, "closed.log", false)).perm());
+
+    // The mode of the file it replaces, without others' bits.
+    const old = try sys.openat(dir, "old.log", .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o664);
+    try sys.fchmod(old, 0o664);
+    sys.close(old);
+    rewind(opened.fd);
+    const replaced = try copyDurable(dir, "old.log", opened.fd, opened.stat, null, keep_limit);
+    sys.close(replaced);
+    try std.testing.expectEqual(@as(u32, 0o660), (try fsx.statAt(dir, "old.log", false)).perm());
+    try std.testing.expect(!try leftTemporary(gpa, dir));
+}
+
+test "a source over the limit is not kept" {
+    const gpa = std.testing.allocator;
+    const base = try testDir(gpa, "copy-limit");
+    defer gpa.free(base);
+    defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
+    const dir = try fsx.openDir(fsx.cwd, base, false);
+    defer sys.close(dir);
+    const dst = try sys.openat(dir, "kept.log", .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o640);
+    try sys.writeAll(dst, "OLDDATA\n");
+    sys.close(dst);
+    const srcfd = try sys.openat(dir, "src", .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o644);
+    try sys.writeAll(srcfd, "NEWDATA-IS-LONGER-THAN-THE-LIMIT\n");
+    sys.close(srcfd);
+    const opened = try fsx.openRegular(dir, "src", false);
+    defer sys.close(opened.fd);
+
+    try std.testing.expectError(error.TooLarge, copyDurable(dir, "kept.log", opened.fd, opened.stat, null, 8));
+    // A size that is not the source's own, as of a file that grows during
+    // the copy: the bytes read are counted.
+    var small: fsx.Stat = opened.stat;
+    small.size = 0;
+    rewind(opened.fd);
+    try std.testing.expectError(error.TooLarge, copyDurable(dir, "kept.log", opened.fd, small, null, 8));
+    rewind(opened.fd);
+    try std.testing.expectError(error.TooLarge, copyDurable(dir, "new.log", opened.fd, small, null, 8));
+    try std.testing.expectError(error.NotFound, fsx.statAt(dir, "new.log", false));
+    try std.testing.expect(!try leftTemporary(gpa, dir));
+    const text = try readWhole(gpa, dir, "kept.log");
+    defer gpa.free(text);
+    try std.testing.expectEqualStrings("OLDDATA\n", text);
+
+    // A source of exactly the limit is kept.
+    rewind(opened.fd);
+    const exact = try copyDurable(dir, "exact.log", opened.fd, opened.stat, null, opened.stat.size);
+    sys.close(exact);
+    try std.testing.expectEqual(opened.stat.size, (try fsx.statAt(dir, "exact.log", false)).size);
 }
 
 test "writtenRuns: the runs a process has a file in open for writing" {

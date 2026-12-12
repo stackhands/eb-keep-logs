@@ -52,6 +52,8 @@ byte for byte.
 | a copy into LOGDIR fails | error from cp, then the file is still listed and reported | error on stderr; the file is neither listed nor reported |
 | a copy into an existing LOGDIR file fails part way (a full disk) | cp truncates the file first, so the previous bytes are gone | the previous file is left unchanged; nothing is listed or reported |
 | a symbolic link or non-regular file at a destination name in LOGDIR | cp writes through it | refused, reported on stderr |
+| a copy into LOGDIR while it is written | cp creates the file with the source's mode less the umask, and chmod closes it to others afterwards | written to a temporary file of mode 0600, which gets the copy's mode, without others' bits, before it has the copy's name |
+| a source larger than 1 GiB | copied | not copied: `eb-keep-logs: cannot keep LOGDIR/FILE: the source is larger than 1073741824 bytes` on stderr |
 | the meson test log | `DIR/meson-logs/testlog.txt` copied whatever it is, with the source's mode without others' bits | copied only from inside DIR, not through a symbolic link at `meson-logs` or `testlog.txt`, as the caller's own file with no other hard link, mode 0600; when it is not, `failed` says why on stdout |
 | `NAME.stdout.log` or TMP_LOGDIR that cannot be closed to others | chmod's error on stderr | `eb-keep-logs: cannot close PATH to others: ERROR` on stderr |
 | the failing command's streams | checked by path (`realpath`, `-L`, `stat`), then copied | opened without following a symbolic link at the last component; the same checks run on the open file, and that file is copied |
