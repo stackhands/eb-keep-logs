@@ -1,0 +1,1 @@
+The `release` workflow refuses a tag whose commit is not on `main`, runs its publish job in the `release` environment, builds without the Zig cache, and installs its Python test dependency from a hash lock. `changelog.yml` calls the shared workflow at a pinned commit. `RELEASING.md` says what the ancestry check does not cover and which repository settings do.
