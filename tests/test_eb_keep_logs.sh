@@ -295,6 +295,24 @@ LC_ALL=C.UTF-8 "${tool}" failed 1 NonUtf-1.0 "${work}/logs" >/dev/null
 check "non-UTF-8 meson path in a UTF-8 locale is stopped" "$(count 'NonUtf-1.0.failed.meson-testlog.txt')" "0"
 LC_ALL=C "${tool}" failed 1 NonUtfC-1.0 "${work}/logs" >/dev/null
 check "non-UTF-8 meson path in the C locale is kept" "$(count 'NonUtfC-1.0.failed.meson-testlog.txt')" "1"
+# failed: the meson testlog is taken only from inside the build directory the
+# session log names, not through a symbolic link below it, and only as a file
+# with one name; a kept testlog is this user's alone
+check "meson testlog is mode 0600" "$(stat -c '%a' "${work}/logs/NonUtfC-1.0.failed.meson-testlog.txt")" "600"
+mkdir -p "${work}/build/linked/meson-logs" "${work}/build/dirlinked" "${work}/build/hard/meson-logs" "${work}/private/meson-logs"
+printf 'secret\nFail: 1\n' > "${work}/private/secret.txt"
+cp "${work}/private/secret.txt" "${work}/private/meson-logs/testlog.txt"
+ln -s "${work}/private/secret.txt" "${work}/build/linked/meson-logs/testlog.txt"
+ln -s "${work}/private/meson-logs" "${work}/build/dirlinked/meson-logs"
+ln "${work}/private/secret.txt" "${work}/build/hard/meson-logs/testlog.txt"
+for n in linked dirlinked hard; do
+    printf 'meson test -C %s/build/%s\n' "${work}" "${n}" > "${work}/tmp/easybuild-Tl${n}-1.0.log"
+    printf '#!/bin/bash\necho %s/tmp/easybuild-Tl%s-1.0.log\n' "${work}" "${n}" > "${work}/bin/eb"
+    out=$("${tool}" failed 1 "Tl${n}-1.0" "${work}/logs")
+    check "meson testlog, ${n}: not kept" "$(count "Tl${n}-1.0.failed.meson-testlog.txt")" "0"
+    check "meson testlog, ${n}: says so" "$(printf '%s\n' "${out}" | grep -c '^Failed meson test log not kept: ')" "1"
+    check "meson testlog, ${n}: the session log is still kept" "$(count "Tl${n}-1.0.failed.ebout.log")" "1"
+done
 # failed: EasyBuild 5.3 and later fold the --last-log path at 80 columns on a
 # pipe, unless --output-style=basic is given
 deep="${work}/tmp/scratch/easybuild/build-logs/20261113_235000/site-zen4/easybuild-logs/Long-1.0-GCC-15.2.0"

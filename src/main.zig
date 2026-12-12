@@ -1069,28 +1069,58 @@ fn cmdFailed(c: Ctx, args: []const [:0]const u8) u8 {
     if (src_text) |t| if (scan.lastMesonDir(t, utf8Locale(c))) |dir| blk: {
         const testlog = c.gpa.print("{s}/meson-logs/testlog.txt", .{dir}) catch break :blk;
         defer c.gpa.free(testlog);
-        if (fsx.openRegular(fsx.cwd, testlog, true)) |tl| {
-            defer sys.close(tl.fd);
-            const tl_text: ?[]u8 = fsx.readAll(c.gpa, tl.fd, scan_limit) catch |err| err_blk: {
-                warn("cannot scan {s}: {t}", .{ testlog, err });
-                break :err_blk null;
-            };
-            defer if (tl_text) |x| c.gpa.free(x);
-            if (tl_text) |x| if (scan.mesonPassed(x)) break :blk;
-            rewind(tl.fd);
-            const dest = c.gpa.print("{s}.failed.meson-testlog.txt", .{name}) catch break :blk;
-            defer c.gpa.free(dest);
-            const meson_bytes = keep(c, logdir, logdir_s, tl.fd, tl.stat, dest, null);
-            if (meson_bytes != null) {
-                cli.out("Failed meson test log: {s}/{s}\n", .{ logdir_s, dest });
-                meson_kept = true;
-                kept.add(meson_bytes);
-            }
-        } else |_| {}
+        const tl = openTestlog(dir) catch |err| {
+            if (err != error.NotFound) cli.out("Failed meson test log not kept: cannot open {s}: {t}.\n", .{ testlog, err });
+            break :blk;
+        };
+        defer sys.close(tl.fd);
+        if (tl.stat.uid != sys.getuid()) {
+            cli.out("Failed meson test log not kept: {s} belongs to another user.\n", .{testlog});
+            break :blk;
+        }
+        if (tl.stat.nlink != 1) {
+            cli.out("Failed meson test log not kept: {s} has another name.\n", .{testlog});
+            break :blk;
+        }
+        // A testlog that cannot be read whole cannot be told from a passing
+        // one, and is not kept.
+        const tl_text = fsx.readAll(c.gpa, tl.fd, scan_limit) catch |err| {
+            warn("cannot scan {s}: {t}", .{ testlog, err });
+            break :blk;
+        };
+        defer c.gpa.free(tl_text);
+        if (scan.mesonPassed(tl_text)) break :blk;
+        rewind(tl.fd);
+        const dest = c.gpa.print("{s}.failed.meson-testlog.txt", .{name}) catch break :blk;
+        defer c.gpa.free(dest);
+        const meson_bytes = keep(c, logdir, logdir_s, tl.fd, tl.stat, dest, 0o600);
+        if (meson_bytes != null) {
+            cli.out("Failed meson test log: {s}/{s}\n", .{ logdir_s, dest });
+            meson_kept = true;
+            kept.add(meson_bytes);
+        }
     };
     emitFailedSyslog(c, syslog_target, status, name, logdir_s, ebout_kept, cmd_kept.logs, meson_kept, if (ebout_kept or cmd_kept.logs > 0 or meson_kept) "kept" else "no-log");
     return 0;
 }
+
+/// Open `dir/meson-logs/testlog.txt`, the test log of the build directory
+/// `dir` a session log names. `dir` is opened as the log gives it; below it
+/// neither `meson-logs` nor `testlog.txt` is opened through a symbolic link,
+/// so the file is one inside that build directory: a build tree cannot name
+/// a file elsewhere for `failed` to copy. A link at `meson-logs` is
+/// `error.NotDir`, one at `testlog.txt` `error.SymLink`.
+fn openTestlog(dir: []const u8) sys.Error!Testlog {
+    const build = try fsx.openDir(fsx.cwd, dir, true);
+    defer sys.close(build);
+    const meson_logs = try fsx.openDir(build, "meson-logs", false);
+    defer sys.close(meson_logs);
+    const f = try fsx.openRegular(meson_logs, "testlog.txt", false);
+    return .{ .fd = f.fd, .stat = f.stat };
+}
+
+/// An open meson test log and what fstat says of it.
+const Testlog = struct { fd: fsx.fd_t, stat: fsx.Stat };
 
 /// The failing command's own output holds the diagnostic beyond EasyBuild's
 /// printed tail. Only the final command's text streams are kept, and from
@@ -2799,6 +2829,39 @@ test "the rotate lock: one holder at a time" {
     try sys.unlinkat(dir, rotate_lock, 0);
     _ = try sys.call(linux.mkdirat, .{ dir, rotate_lock, 0o755 });
     try std.testing.expectError(error.IsDir, openLock(dir));
+}
+
+test "openTestlog: only a file inside the build directory" {
+    const gpa = std.testing.allocator;
+    const base = try testDir(gpa, "testlog");
+    defer gpa.free(base);
+    defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
+    const dir = try fsx.openDir(fsx.cwd, base, false);
+    defer sys.close(dir);
+    _ = try sys.call(linux.mkdirat, .{ dir, "build", 0o755 });
+    _ = try sys.call(linux.mkdirat, .{ dir, "build/meson-logs", 0o755 });
+    _ = try sys.call(linux.mkdirat, .{ dir, "other", 0o755 });
+    for ([_][]const u8{ "build/meson-logs/testlog.txt", "other/private.txt", "other/testlog.txt" }) |name| {
+        const fd = try sys.openat(dir, name, .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o600);
+        try sys.writeAll(fd, "Fail: 1\n");
+        sys.close(fd);
+    }
+    const build = try std.fmt.allocPrint(gpa, "{s}/build", .{base});
+    defer gpa.free(build);
+
+    const own = try openTestlog(build);
+    sys.close(own.fd);
+    try std.testing.expect(own.stat.isReg());
+    try std.testing.expectEqual(@as(u32, 1), own.stat.nlink);
+
+    try sys.unlinkat(dir, "build/meson-logs/testlog.txt", 0);
+    try std.testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.symlinkat("../../other/private.txt", dir, "build/meson-logs/testlog.txt")));
+    try std.testing.expectError(error.SymLink, openTestlog(build));
+
+    try sys.unlinkat(dir, "build/meson-logs/testlog.txt", 0);
+    try sys.unlinkat(dir, "build/meson-logs", linux.AT.REMOVEDIR);
+    try std.testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.symlinkat("../other", dir, "build/meson-logs")));
+    try std.testing.expectError(error.NotDir, openTestlog(build));
 }
 
 test "writtenRuns: the runs a process has a file in open for writing" {
