@@ -818,6 +818,13 @@ check "run: --name is a file name" "$?" "2"
 "${tool}" run --name X --log-dir "${rlogs}" >/dev/null 2>&1
 check "run: COMMAND is required" "$?" "2"
 
+# run: NAME.stdout.log is not written through a symbolic link
+echo precious > "${work}/precious"
+ln -s "${work}/precious" "${rlogs}/Link-1.0.stdout.log"
+"${tool}" run --name Link-1.0 --log-dir "${rlogs}" -- echo over >/dev/null 2>&1
+check "run: a symbolic link at the log is refused" "$?" "2"
+check "run: the link's target is left as it was" "$(cat "${work}/precious")" "precious"
+
 if command -v python3 >/dev/null 2>&1; then
     TOOL_BIN="${tool}" TEST_OPS_BIN="${TEST_OPS_BIN:-${tool}}" python3 -m unittest "${repo_root}/tests/test_syslog.py" >/dev/null || fails=$((fails + 1))
 fi

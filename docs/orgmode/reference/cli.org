@@ -121,7 +121,7 @@ eb-keep-logs --version
 | =run needs --name NAME, the easyconfig the command builds=, =run needs --log-dir DIR= | The option is missing.                                                         |
 | =run: --name must be a file name, not 'NAME'= | =NAME= is empty or holds a =/=.                                                               |
 | =run: unknown option 'WORD'; the command comes after --= | =run= got an option it does not have before =--=.                                  |
-| =run: cannot create LOGDIR: ERROR=, =run: cannot write LOGDIR/NAME.stdout.log: ERROR= | =LOGDIR= or the log could not be made.                                       |
+| =run: cannot create LOGDIR: ERROR=, =run: cannot write LOGDIR/NAME.stdout.log: ERROR= | =LOGDIR= or the log could not be made, or the log's name is a symbolic link (=SymLink=). |
 | =run: COMMAND was not found on PATH=                            | =COMMAND= has no =/= and is on no =PATH= directory.                                           |
 | =STATUS must be a number, not 'STATUS'=                         | =STATUS= is empty or holds something other than digits.                                       |
 | =NAME must be a file name, not 'NAME'=                          | The =NAME= of =failed= is empty or holds a =/=, which would name a place outside =LOGDIR=.    |
@@ -214,7 +214,7 @@ What =failed= cannot do it reports on stderr as =eb-keep-logs: MESSAGE=, and goe
 | File                         | Use                                                                                                                       |
 |------------------------------+---------------------------------------------------------------------------------------------------------------------------|
 | =LOGDIR=                     | Created with its parents when missing.                                                                                    |
-| =LOGDIR/NAME.stdout.log=     | Replaced with what =COMMAND= writes to stdout and stderr, which also goes to stdout; mode 0640. |
+| =LOGDIR/NAME.stdout.log=     | Replaced with what =COMMAND= writes to stdout and stderr, which also goes to stdout; mode 0640. A symbolic link at that name is not written through: =run= refuses it. |
 
 =COMMAND= is found on =PATH= unless it holds a =/=, and runs with the environment =run= has, its stdout and stderr one stream.
 Ctrl-C and =SIGTERM= reach =COMMAND= through its process group; =run= ignores them, waits for =COMMAND= to end, and keeps its logs.

@@ -951,7 +951,9 @@ fn cmdRun(c: Ctx, args: []const [:0]const u8) u8 {
 
     common.atomic.makedirs(dir) catch |e| die("run: cannot create {s}: {t}", .{ dir, e });
     const log_path = std.fmt.allocPrint(a, "{s}/{s}.stdout.log", .{ dir, nm }) catch oom();
-    const log_fd = sys.openat(fsx.cwd, log_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o640) catch |e|
+    // Not through a symbolic link at the log's name: the file it names would
+    // be emptied and written over.
+    const log_fd = sys.openat(fsx.cwd, log_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .NOFOLLOW = true, .CLOEXEC = true }, 0o640) catch |e|
         die("run: cannot write {s}: {t}", .{ log_path, e });
     defer sys.close(log_fd);
 
