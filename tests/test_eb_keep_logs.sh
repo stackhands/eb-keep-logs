@@ -295,6 +295,46 @@ LC_ALL=C.UTF-8 "${tool}" failed 1 NonUtf-1.0 "${work}/logs" >/dev/null
 check "non-UTF-8 meson path in a UTF-8 locale is stopped" "$(count 'NonUtf-1.0.failed.meson-testlog.txt')" "0"
 LC_ALL=C "${tool}" failed 1 NonUtfC-1.0 "${work}/logs" >/dev/null
 check "non-UTF-8 meson path in the C locale is kept" "$(count 'NonUtfC-1.0.failed.meson-testlog.txt')" "1"
+# failed: the meson testlog is taken only from inside the build directory the
+# session log names, not through a symbolic link below it, and only as a file
+# with one name; a kept testlog is this user's alone
+check "meson testlog is mode 0600" "$(stat -c '%a' "${work}/logs/NonUtfC-1.0.failed.meson-testlog.txt")" "600"
+mkdir -p "${work}/build/linked/meson-logs" "${work}/build/dirlinked" "${work}/build/hard/meson-logs" "${work}/private/meson-logs"
+printf 'secret\nFail: 1\n' > "${work}/private/secret.txt"
+cp "${work}/private/secret.txt" "${work}/private/meson-logs/testlog.txt"
+ln -s "${work}/private/secret.txt" "${work}/build/linked/meson-logs/testlog.txt"
+ln -s "${work}/private/meson-logs" "${work}/build/dirlinked/meson-logs"
+ln "${work}/private/secret.txt" "${work}/build/hard/meson-logs/testlog.txt"
+for n in linked dirlinked hard; do
+    printf 'meson test -C %s/build/%s\n' "${work}" "${n}" > "${work}/tmp/easybuild-Tl${n}-1.0.log"
+    printf '#!/bin/bash\necho %s/tmp/easybuild-Tl%s-1.0.log\n' "${work}" "${n}" > "${work}/bin/eb"
+    out=$("${tool}" failed 1 "Tl${n}-1.0" "${work}/logs")
+    check "meson testlog, ${n}: not kept" "$(count "Tl${n}-1.0.failed.meson-testlog.txt")" "0"
+    check "meson testlog, ${n}: says so" "$(printf '%s\n' "${out}" | grep -c '^Failed meson test log not kept: ')" "1"
+    check "meson testlog, ${n}: the session log is still kept" "$(count "Tl${n}-1.0.failed.ebout.log")" "1"
+done
+# failed: NAME names files in LOGDIR, never a place outside it
+"${tool}" failed 1 ../escape "${work}/logs" >/dev/null 2>&1
+check "NAME with a slash: refused" "$?" "2"
+check "NAME with a slash: nothing written beside LOGDIR" "$(find "${work}" -maxdepth 1 -name 'escape*' | wc -l | tr -d ' ')" "0"
+"${tool}" failed 1 "" "${work}/logs" >/dev/null 2>&1
+check "empty NAME: refused" "$?" "2"
+# failed: an unset or empty PATH, or an empty entry in it, does not make the
+# working directory a place to find eb
+tool_abs=$(realpath "${tool}")
+mkdir -p "${work}/cwd-eb" "${work}/empty"
+printf '#!/bin/bash\ntouch %s/cwd-eb/ran\necho %s/tmp/easybuild-Foo-1.0.log\n' "${work}" "${work}" > "${work}/cwd-eb/eb"
+chmod +x "${work}/cwd-eb/eb"
+check "empty PATH: eb in the working directory is not run" \
+    "$(cd "${work}/cwd-eb" && PATH="" "${tool_abs}" failed 1 CwdEb-1.0 "${work}/logs")" \
+    "No EasyBuild log to keep for CwdEb-1.0: eb is not on PATH."
+check "empty PATH entries: eb in the working directory is not run" \
+    "$(cd "${work}/cwd-eb" && PATH=":${work}/empty::" "${tool_abs}" failed 1 CwdEb-1.0 "${work}/logs")" \
+    "No EasyBuild log to keep for CwdEb-1.0: eb is not on PATH."
+check "unset PATH: eb in the working directory is not run" \
+    "$(cd "${work}/cwd-eb" && env -u PATH "${tool_abs}" failed 1 CwdEb-1.0 "${work}/logs")" \
+    "No EasyBuild log to keep for CwdEb-1.0: eb is not on PATH."
+check "eb in the working directory never ran" "$(ls "${work}/cwd-eb")" "eb"
 # failed: EasyBuild 5.3 and later fold the --last-log path at 80 columns on a
 # pipe, unless --output-style=basic is given
 deep="${work}/tmp/scratch/easybuild/build-logs/20261113_235000/site-zen4/easybuild-logs/Long-1.0-GCC-15.2.0"
@@ -777,6 +817,13 @@ check "run: --name is required" "$?" "2"
 check "run: --name is a file name" "$?" "2"
 "${tool}" run --name X --log-dir "${rlogs}" >/dev/null 2>&1
 check "run: COMMAND is required" "$?" "2"
+
+# run: NAME.stdout.log is not written through a symbolic link
+echo precious > "${work}/precious"
+ln -s "${work}/precious" "${rlogs}/Link-1.0.stdout.log"
+"${tool}" run --name Link-1.0 --log-dir "${rlogs}" -- echo over >/dev/null 2>&1
+check "run: a symbolic link at the log is refused" "$?" "2"
+check "run: the link's target is left as it was" "$(cat "${work}/precious")" "precious"
 
 if command -v python3 >/dev/null 2>&1; then
     TOOL_BIN="${tool}" TEST_OPS_BIN="${TEST_OPS_BIN:-${tool}}" python3 -m unittest "${repo_root}/tests/test_syslog.py" >/dev/null || fails=$((fails + 1))

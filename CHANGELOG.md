@@ -2,6 +2,24 @@
 
 <!-- towncrier release notes start -->
 
+## 0.6.0 (2026-12-13)
+
+### Fixes
+
+- `failed` does not look for `eb` in the working directory: an empty entry in `PATH` is passed over, and with `PATH` unset or empty `eb` is not on `PATH`.
+- `failed` does not open the newest `easybuild-*.log` it found in `TMP_LOGDIR` through a symbolic link put at that name after it was listed.
+- `failed` refuses a `NAME` that is empty or holds a `/`, exit 2, as `run` does for `--name`: `NAME` names the copies in `LOGDIR`, and `../x` named files outside it.
+- `failed` takes the meson test log only from inside the build directory the session log names: `meson-logs` and `testlog.txt` are not opened through a symbolic link, and the file is the caller's own with no other hard link. The copy, `NAME.failed.meson-testlog.txt`, is mode 0600, a test log that cannot be read whole is not kept, and `failed` says on stdout why a test log is not kept.
+- `failed` writes each copy to a temporary file of mode 0600 and gives it its mode, without others' bits, before the rename, so a kept file is at no point readable by others; and it does not copy a source larger than 1 GiB, by its size or by the bytes read, reporting `cannot keep LOGDIR/FILE: the source is larger than 1073741824 bytes`.
+- `rotate` creates `ROOT/.eb-keep-logs-rotate.lock` with mode 0600, closes a lock file of the caller's that group or others could open, and refuses one that belongs to another user, exit 2: any user who could open the file could hold the lock and keep every rotation waiting.
+- `run` does not write `LOGDIR/NAME.stdout.log` through a symbolic link at that name: it refuses with `run: cannot write LOGDIR/NAME.stdout.log: SymLink`, exit 2.
+- zig-common is pinned to its 0.19.0 release, from 0.14.1. A file that `rotate` compresses or rewrites and could not give its source's owner no longer gets the source's set-user-ID or set-group-ID bit. `failed`, `run` and `lifecycle` skip an empty `PATH` entry in the library's own lookup as well, where it used to search the working directory. `rotate` widens the mode of a run directory it may not open without following a symbolic link on kernels before Linux 6.6 too. The library's `relocate` and `dirseal`, which eb-keep-logs does not call, honour a recovery file or journal only when their caller could have left it. No call site changes.
+
+### Miscellaneous
+
+- The `release` workflow refuses a tag whose commit is not on `main`, runs its publish job in the `release` environment, builds without the Zig cache, and installs its Python test dependency from a hash lock. `changelog.yml` calls the shared workflow at a pinned commit. `RELEASING.md` says what the ancestry check does not cover and which repository settings do.
+
+
 ## 0.5.0 (2026-12-10)
 
 ### Features
