@@ -39,6 +39,7 @@ The release runs =run=, =failed=, =rotate=, =why=, =history=, =failures=, =loads
 Release 0.2.1 has the first four only; the earlier shell implementation has been replaced by the static Zig binary.
 Release 0.4.1 and older keep no EasyBuild session log from =failed= when =eb= is not on =PATH=, as in a job that builds through eb-local; 0.4.2 then takes the newest =easybuild-*.log= from =TMP_LOGDIR= or =EASYBUILD_TMP_LOGDIR=.
 Release 0.4.2 and older have no =run=; 0.5.0 runs a build, keeps its output and, when it fails, keeps its logs as =failed= does.
+Release 0.5.0 and older follow a symbolic link planted at =LOGDIR/NAME.stdout.log=, at the newest session log in =TMP_LOGDIR= or at a build directory's =meson-logs/testlog.txt=, copy a source of any size, take a =NAME= that holds a =/=, run an =eb= from the working directory when =PATH= has an empty entry, and take any user's rotation lock file; 0.6.0 refuses each of these, keeps a source of at most 1 GiB, and creates the lock file with mode 0600.
 
 * Install from source
 
