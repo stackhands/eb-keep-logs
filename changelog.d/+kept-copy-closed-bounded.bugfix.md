@@ -1,1 +1,0 @@
-`failed` writes each copy to a temporary file of mode 0600 and gives it its mode, without others' bits, before the rename, so a kept file is at no point readable by others; and it does not copy a source larger than 1 GiB, by its size or by the bytes read, reporting `cannot keep LOGDIR/FILE: the source is larger than 1073741824 bytes`.
