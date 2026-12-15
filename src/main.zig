@@ -527,8 +527,9 @@ fn newestSessionLog(c: Ctx, dir: ?[]const u8) ?[]u8 {
     var best: ?[]u8 = null;
     var best_mtime: @FieldType(fsx.Stat, "mtime") = undefined;
     while (it.next() catch null) |e| {
+        if (e.type != fsx.DT.UNKNOWN and e.type != fsx.DT.REG) continue;
         if (!std.mem.startsWith(u8, e.name, "easybuild-") or !std.mem.endsWith(u8, e.name, ".log")) continue;
-        const st = fsx.statAt(d, e.name, false) catch continue;
+        const st = fsx.statAtCached(d, e.name, false) catch continue;
         if (!st.isReg()) continue;
         if (best) |b| {
             const m = st.mtime;
@@ -1633,10 +1634,10 @@ fn previewTree(c: Ctx, arena: Allocator, dir: fsx.fd_t, paths: *std.ArrayList([]
 
         fn visit(v: @This(), fd: fsx.fd_t, here: []const u8, files: []const []const u8) void {
             for (files) |n| {
-                const st = fsx.statAt(fd, n, false) catch continue;
+                const st = fsx.statAtCached(fd, n, false) catch continue;
                 if (!st.isReg() or st.nlink > 1) continue;
                 const gz = v.arena.print("{s}.gz", .{n}) catch return;
-                if (fsx.statAt(fd, gz, false)) |_| continue else |err| switch (err) {
+                if (fsx.statAtCached(fd, gz, false)) |_| continue else |err| switch (err) {
                     error.NotFound => {},
                     else => continue,
                 }
@@ -1657,8 +1658,9 @@ fn followLists(c: Ctx, dir: fsx.fd_t, renames: *const Renames) void {
     var it = fsx.DirIter.init(c.gpa, dir) catch return;
     defer it.deinit(c.gpa);
     while (it.next() catch return) |e| {
+        if (!std.mem.eql(u8, e.name, logs.licensed_list)) continue;
         const t = fsx.entryType(dir, e) catch continue;
-        if (t == fsx.DT.REG and std.mem.eql(u8, e.name, logs.licensed_list)) {
+        if (t == fsx.DT.REG) {
             const f = fsx.openRegular(dir, e.name, false) catch continue;
             defer sys.close(f.fd);
             const text = fsx.readAll(c.gpa, f.fd, 64 << 20) catch |err| {
