@@ -43,7 +43,7 @@ plain=()
 for run in "$src"/*/; do
     run=${run%/}
     run=${run##*/}
-    if find "$src/$run" -name '*.gz' -print -quit | grep -q .; then
+    if grep -q . < <(find "$src/$run" -name '*.gz' -print -quit); then
         compressed+=("$run")
     else
         plain+=("$run")
