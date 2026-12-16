@@ -17,7 +17,6 @@ zig-pkg/
 
 # Recorded stderr of the stability test; a global *.err ignore must not drop it.
 !tests/golden/**/*.err
-||||||| b8cd1d4
 # Airspeed velocity results and cache.
 /.asv/
 /results/
