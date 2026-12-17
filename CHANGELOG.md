@@ -2,6 +2,13 @@
 
 <!-- towncrier release notes start -->
 
+## 0.7.1 (2026-12-17)
+
+### Fixes
+
+- Remove a broken pull-request link from `CHANGELOG.md` so the documentation linkcheck passes, and add a `used` prefix benchmark to the airspeed velocity suite.
+
+
 ## 0.7.0 (2026-12-16)
 
 ### Features

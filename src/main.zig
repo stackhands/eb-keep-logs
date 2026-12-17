@@ -63,7 +63,7 @@ fn hasGz(gz: []const []const u8, name: []const u8) bool {
 }
 /// The version `--version` prints after the tool's name. `.version` in
 /// build.zig.zon names the same one, and a release changes both.
-pub const version = "0.7.0";
+pub const version = "0.7.1";
 
 /// What `-h`, `--help` and no arguments print: the shell script's text,
 /// which tests/test_cases.sh holds the binary to.
