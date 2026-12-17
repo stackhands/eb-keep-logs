@@ -5,6 +5,7 @@
 //! went, run by run, from EasyBuild's output. `failures`: list failed
 //! builds across runs under `--root`, filtered by recipe or date.
 const std = @import("std");
+const linux = std.os.linux;
 const common = @import("zig_common");
 const sys = common.sys;
 const fsx = common.fsx;
@@ -69,9 +70,16 @@ pub const ReadError = sys.Error || Allocator.Error || error{ StreamTooLong, BadG
 /// The text of the regular file `dir/name`, through gzip when the name ends
 /// in `.gz`. A symbolic link is not followed.
 pub fn readLog(gpa: Allocator, dir: fsx.fd_t, name: []const u8) ReadError![]u8 {
-    const f = try fsx.openRegular(dir, name, false);
-    defer sys.close(f.fd);
-    const raw = try fsx.readAll(gpa, f.fd, read_limit);
+    const fd = try fsx.openReadOnlyNoAtime(dir, name, false);
+    defer sys.close(fd);
+    const st = try fsx.fstat(fd);
+    if (!st.isReg()) {
+        if (st.isLink()) return error.SymLink;
+        if (st.isDir()) return error.IsDir;
+        return error.NotRegularFile;
+    }
+    const raw = try fsx.readAll(gpa, fd, read_limit);
+    fsx.adviseDontNeed(fd);
     if (!std.mem.endsWith(u8, name, ".gz")) return raw;
     defer gpa.free(raw);
     return gunzip(gpa, raw);
@@ -763,6 +771,20 @@ const WhyReport = struct {
 
 const Kind = enum { stdout, session };
 
+const dir_buf_len: usize = 64 * 1024;
+const stat_nofollow_cached: u32 = linux.AT.SYMLINK_NOFOLLOW | linux.AT.NO_AUTOMOUNT | linux.AT.STATX_DONT_SYNC;
+
+fn isKind(dir: fsx.fd_t, e: fsx.Entry, want: u8) bool {
+    if (e.type == want) return true;
+    if (e.type != fsx.DT.UNKNOWN) return false;
+    const st = fsx.statAtFlags(dir, e.name, stat_nofollow_cached, fsx.meta_statx_mask) catch return false;
+    return switch (want) {
+        fsx.DT.DIR => st.isDir(),
+        fsx.DT.REG => st.isReg(),
+        else => false,
+    };
+}
+
 const log_names = [_]struct { []const u8, Kind }{
     .{ ".stdout.log", .stdout },        .{ ".stdout.log.gz", .stdout },
     .{ ".failed.ebout.log", .session }, .{ ".failed.ebout.log.gz", .session },
@@ -793,14 +815,15 @@ const Build = struct {
 /// the plain one counts: rotate removes it only once the `.gz` is whole.
 fn buildsIn(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8) Allocator.Error![]const Build {
     var map: std.StringArrayHashMapUnmanaged(Build) = .empty;
-    var it = try fsx.DirIter.init(gpa, dir);
+    var dir_buf: [dir_buf_len]u8 align(8) = undefined;
+    var it = fsx.DirIter.initBorrowed(dir, &dir_buf);
     defer it.deinit(gpa);
     while (it.next() catch |err| {
         warn("cannot read {s}: {t}", .{ dir_s, err });
         return &.{};
     }) |e| {
         const kind, const name = logOf(e.name) orelse continue;
-        if ((fsx.entryType(dir, e) catch continue) != fsx.DT.REG) continue;
+        if (!isKind(dir, e, fsx.DT.REG)) continue;
         const gop = try map.getOrPut(arena, try arena.dupe(u8, name));
         if (!gop.found_existing) gop.value_ptr.* = .{ .name = gop.key_ptr.* };
         const slot = switch (kind) {
@@ -873,11 +896,12 @@ fn isRunName(name: []const u8) bool {
 /// The runs directly under `root`, oldest first.
 fn runsIn(gpa: Allocator, arena: Allocator, root: fsx.fd_t, root_s: []const u8) Allocator.Error![]const []const u8 {
     var runs: std.ArrayList([]const u8) = .empty;
-    var it = try fsx.DirIter.init(gpa, root);
+    var dir_buf: [dir_buf_len]u8 align(8) = undefined;
+    var it = fsx.DirIter.initBorrowed(root, &dir_buf);
     defer it.deinit(gpa);
     while (it.next() catch |err| die("cannot read ROOT {s}: {t}", .{ root_s, err })) |e| {
         if (!isRunName(e.name)) continue;
-        if ((fsx.entryType(root, e) catch continue) != fsx.DT.DIR) continue;
+        if (!isKind(root, e, fsx.DT.DIR)) continue;
         try runs.append(arena, try arena.dupe(u8, e.name));
     }
     std.mem.sort([]const u8, runs.items, {}, lessThan);
@@ -894,11 +918,12 @@ fn lessThan(_: void, a: []const u8, b: []const u8) bool {
 fn targetsIn(gpa: Allocator, arena: Allocator, run: fsx.fd_t, run_s: []const u8) Allocator.Error![]const []const u8 {
     var names: std.ArrayList([]const u8) = .empty;
     try names.append(arena, "");
-    var it = try fsx.DirIter.init(gpa, run);
+    var dir_buf: [dir_buf_len]u8 align(8) = undefined;
+    var it = fsx.DirIter.initBorrowed(run, &dir_buf);
     defer it.deinit(gpa);
     while (it.next() catch |err| die("cannot read RUN {s}: {t}", .{ run_s, err })) |e| {
         if (e.name[0] == '.') continue;
-        if ((fsx.entryType(run, e) catch continue) != fsx.DT.DIR) continue;
+        if (!isKind(run, e, fsx.DT.DIR)) continue;
         try names.append(arena, try arena.dupe(u8, e.name));
     }
     std.mem.sort([]const u8, names.items, {}, lessThan);
@@ -918,7 +943,7 @@ fn openBuilds(arena: Allocator, run: fsx.fd_t, run_s: []const u8, t: []const u8)
 
 /// Whether `dir/name` is a directory, not through a symbolic link.
 fn isDirAt(dir: fsx.fd_t, name: []const u8) bool {
-    const st = fsx.statAt(dir, name, false) catch return false;
+    const st = fsx.statAtFlags(dir, name, stat_nofollow_cached, fsx.meta_statx_mask) catch return false;
     return st.isDir();
 }
 

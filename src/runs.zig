@@ -12,6 +12,7 @@ const fsx = common.fsx;
 const cli = common.cli;
 const utf8_text = @import("utf8_text.zig");
 const cli_parse = @import("cli_parse.zig");
+const json_walk = @import("json_walk.zig");
 
 const Allocator = std.mem.Allocator;
 const tool = "eb-keep-logs";
@@ -28,15 +29,29 @@ fn warn(comptime fmt: []const u8, args: anytype) void {
 }
 
 fn readLog(gpa: Allocator, path: []const u8) ?[]u8 {
-    const opened = fsx.openRegular(fsx.cwd, path, false) catch |err| {
+    const fd = fsx.openReadOnlyNoAtime(fsx.cwd, path, false) catch |err| {
         warn("cannot read {s}: {s}", .{ path, @errorName(err) });
         return null;
     };
-    defer sys.close(opened.fd);
-    return fsx.readAll(gpa, opened.fd, read_limit) catch |err| {
+    defer sys.close(fd);
+    if (rejectNonRegular(fd)) |err| {
+        warn("cannot read {s}: {s}", .{ path, @errorName(err) });
+        return null;
+    }
+    const text = fsx.readAll(gpa, fd, read_limit) catch |err| {
         warn("cannot read {s}: {s}", .{ path, @errorName(err) });
         return null;
     };
+    fsx.adviseDontNeed(fd);
+    return text;
+}
+
+pub fn rejectNonRegular(fd: fsx.fd_t) ?fsx.Error {
+    const st = fsx.fstat(fd) catch |err| return err;
+    if (st.isReg()) return null;
+    if (st.isLink()) return error.SymLink;
+    if (st.isDir()) return error.IsDir;
+    return error.NotRegularFile;
 }
 
 /// `query` is the whole `exec_path`, or only its last component.
@@ -85,22 +100,6 @@ pub fn nextObject(text: []const u8, start: usize) error{BadJson}!?Object {
     return error.BadJson;
 }
 
-fn appendScalar(out: *std.ArrayList(u8), gpa: Allocator, value: std.json.Value) Allocator.Error!void {
-    switch (value) {
-        .string => |s| try out.appendSlice(gpa, s),
-        .number_string => |s| try out.appendSlice(gpa, s),
-        .integer => |n| try out.print(gpa, "{d}", .{n}),
-        .float => |n| try out.print(gpa, "{d}", .{n}),
-        else => {},
-    }
-}
-
-fn scalarText(buf: *std.ArrayList(u8), gpa: Allocator, value: std.json.Value) Allocator.Error![]const u8 {
-    const start = buf.items.len;
-    try appendScalar(buf, gpa, value);
-    return buf.items[start..];
-}
-
 const JsonRun = struct {
     user: []const u8,
     host: []const u8,
@@ -118,55 +117,78 @@ const JsonReport = struct {
 fn collectRuns(gpa: Allocator, text: []const u8, exec: []const u8) (Allocator.Error || error{BadJson})![]JsonRun {
     var runs: std.ArrayList(JsonRun) = .empty;
     errdefer runs.deinit(gpa);
-    var scratch: std.ArrayList(u8) = .empty;
-    defer scratch.deinit(gpa);
+    var scratch_arena = std.heap.ArenaAllocator.init(gpa);
+    defer scratch_arena.deinit();
     var at: usize = 0;
     while (try nextObject(text, at)) |item| {
         at = item.end;
-        const parsed = std.json.parseFromSlice(std.json.Value, gpa, item.slice, .{}) catch return error.BadJson;
-        defer parsed.deinit();
-        const root = switch (parsed.value) {
-            .object => |obj| obj,
-            else => continue,
-        };
-        const user_t_value = root.getPtr("userT") orelse continue;
-        const user_t = switch (user_t_value.*) {
-            .object => |obj| obj,
-            else => continue,
-        };
-        const user_value = user_t.getPtr("user") orelse continue;
-        const path_value = user_t.getPtr("exec_path") orelse continue;
-        const user = switch (user_value.*) {
-            .string => |s| s,
-            else => continue,
-        };
-        const path = switch (path_value.*) {
-            .string => |s| s,
-            else => continue,
-        };
-        if (!execMatches(path, exec)) continue;
-        const host = blk: {
-            if (user_t.getPtr("syshost")) |h| {
-                if (h.* == .string) break :blk try gpa.dupe(u8, h.string);
-            }
-            break :blk try gpa.dupe(u8, "");
-        };
-        const when = blk: {
-            if (user_t.getPtr("start_time")) |t| {
-                scratch.clearRetainingCapacity();
-                const slice = try scalarText(&scratch, gpa, t.*);
-                break :blk try gpa.dupe(u8, slice);
-            }
-            break :blk try gpa.dupe(u8, "");
-        };
-        try runs.append(gpa, .{
-            .user = try gpa.dupe(u8, user),
-            .host = host,
-            .time = when,
-            .path = try gpa.dupe(u8, path),
-        });
+        defer _ = scratch_arena.reset(.retain_capacity);
+        if (try scanOne(scratch_arena.allocator(), item.slice, exec)) |row| {
+            try runs.append(gpa, .{
+                .user = try gpa.dupe(u8, row.user),
+                .host = try gpa.dupe(u8, row.host),
+                .time = try gpa.dupe(u8, row.time),
+                .path = try gpa.dupe(u8, row.path),
+            });
+        }
     }
     return try runs.toOwnedSlice(gpa);
+}
+
+/// One XALT object. A missing or non-object `userT`, or a `user` / `exec_path`
+/// that is not a string, is skipped. Anything that is not JSON, including a
+/// repeated object key, is `error.BadJson`. Returned slices borrow either
+/// `slice` directly (unescaped JSON) or `scratch`.
+fn scanOne(scratch: Allocator, slice: []const u8, exec: []const u8) (Allocator.Error || error{BadJson})!?JsonRun {
+    var w = json_walk.Walker.init(scratch, slice);
+    defer w.deinit();
+    if (!try w.enterObject()) {
+        try w.finishDocument();
+        return null;
+    }
+    var keys: json_walk.KeySet = .{};
+    defer keys.deinit(scratch);
+
+    var user: ?json_walk.Ref = null;
+    var path: ?json_walk.Ref = null;
+    var host: ?json_walk.Ref = null;
+    var time: ?json_walk.Ref = null;
+    var user_t_object = false;
+
+    while (try w.nextKey(&keys)) |key| {
+        if (std.mem.eql(u8, key, "userT")) {
+            if (!try w.enterObject()) continue;
+            user_t_object = true;
+            var inner: json_walk.KeySet = .{};
+            defer inner.deinit(scratch);
+            while (try w.nextKey(&inner)) |field| {
+                if (std.mem.eql(u8, field, "user")) {
+                    if (try w.readString()) |s| user = s;
+                } else if (std.mem.eql(u8, field, "exec_path")) {
+                    if (try w.readString()) |s| path = s;
+                } else if (std.mem.eql(u8, field, "syshost")) {
+                    if (try w.readString()) |s| host = s;
+                } else if (std.mem.eql(u8, field, "start_time")) {
+                    time = try w.readScalar();
+                } else {
+                    try w.skipValue();
+                }
+            }
+        } else {
+            try w.skipValue();
+        }
+    }
+    try w.finishDocument();
+    if (!user_t_object) return null;
+    const user_s = (user orelse return null).text;
+    const path_s = (path orelse return null).text;
+    if (!execMatches(path_s, exec)) return null;
+    return .{
+        .user = user_s,
+        .host = if (host) |h| h.text else "",
+        .time = if (time) |t| t.text else "",
+        .path = path_s,
+    };
 }
 
 pub fn formatJson(gpa: Allocator, exec: []const u8, items: []const JsonRun) ![]u8 {
@@ -181,23 +203,29 @@ pub fn formatJson(gpa: Allocator, exec: []const u8, items: []const JsonRun) ![]u
 /// The runs of `exec` in `text`, one line each, in file order. No run is
 /// the line `no run of PATH`.
 pub fn formatRuns(gpa: Allocator, text: []const u8, exec: []const u8) (Allocator.Error || error{BadJson})![]u8 {
-    var arena = std.heap.ArenaAllocator.init(gpa);
-    defer arena.deinit();
-    const items = try collectRuns(arena.allocator(), text, exec);
+    var scratch_arena = std.heap.ArenaAllocator.init(gpa);
+    defer scratch_arena.deinit();
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
-    for (items) |row| {
-        try out.appendSlice(gpa, "user=");
-        try out.appendSlice(gpa, row.user);
-        try out.appendSlice(gpa, " host=");
-        try out.appendSlice(gpa, row.host);
-        try out.appendSlice(gpa, " time=");
-        try out.appendSlice(gpa, row.time);
-        try out.appendSlice(gpa, " path=");
-        try out.appendSlice(gpa, row.path);
-        try out.append(gpa, '\n');
+    var count: usize = 0;
+    var at: usize = 0;
+    while (try nextObject(text, at)) |item| {
+        at = item.end;
+        defer _ = scratch_arena.reset(.retain_capacity);
+        const row = (try scanOne(scratch_arena.allocator(), item.slice, exec)) orelse continue;
+        try out.ensureUnusedCapacity(gpa, 27 + row.user.len + row.host.len + row.time.len + row.path.len);
+        out.appendSliceAssumeCapacity("user=");
+        out.appendSliceAssumeCapacity(row.user);
+        out.appendSliceAssumeCapacity(" host=");
+        out.appendSliceAssumeCapacity(row.host);
+        out.appendSliceAssumeCapacity(" time=");
+        out.appendSliceAssumeCapacity(row.time);
+        out.appendSliceAssumeCapacity(" path=");
+        out.appendSliceAssumeCapacity(row.path);
+        out.appendAssumeCapacity('\n');
+        count += 1;
     }
-    if (items.len == 0) try out.print(gpa, "no run of {f}\n", .{utf8_text.text(exec)});
+    if (count == 0) try out.print(gpa, "no run of {f}\n", .{utf8_text.text(exec)});
     return try out.toOwnedSlice(gpa);
 }
 
