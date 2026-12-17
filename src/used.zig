@@ -13,6 +13,7 @@ const cli_parse = @import("cli_parse.zig");
 const loads = @import("loads.zig");
 const runs = @import("runs.zig");
 const utf8_text = @import("utf8_text.zig");
+const json_walk = @import("json_walk.zig");
 
 const Allocator = std.mem.Allocator;
 const tool = "eb-keep-logs";
@@ -110,80 +111,37 @@ const Table = std.HashMap(Key, Entry, struct {
     }
 }, std.hash_map.default_max_load_percentage);
 
+fn formatEpochAlloc(gpa: Allocator, ep: f64) Allocator.Error![]u8 {
+    if (@floor(ep) == ep and ep <= 9e15) {
+        return std.fmt.allocPrint(gpa, "{d}", .{@as(u64, @intFromFloat(ep))});
+    }
+    return std.fmt.allocPrint(gpa, "{d}", .{ep});
+}
+
 fn noteHit(gpa: Allocator, table: *Table, kind: Kind, path: []const u8, time: []const u8, epoch: ?f64) !void {
-    const owned_path = try gpa.dupe(u8, path);
-    const key = Key{ .kind = kind, .path = owned_path };
-    const gop = try table.getOrPut(key);
-    if (gop.found_existing) gpa.free(owned_path);
+    const probe = Key{ .kind = kind, .path = path };
+    const gop = try table.getOrPut(probe);
+    if (!gop.found_existing) {
+        const owned_path = gpa.dupe(u8, path) catch |err| {
+            _ = table.remove(probe);
+            return err;
+        };
+        gop.key_ptr.path = owned_path;
+        gop.value_ptr.* = .{};
+    }
     var ent = gop.value_ptr;
-    if (!gop.found_existing) ent.* = .{};
     ent.count += 1;
     // A numeric JSON time has no text. Compare the epoch anyway, and print
     // the number when that hit is the newest.
     const n: f64 = if (time.len > 0) (parseTime(time) orelse return) else (epoch orelse return);
     if (ent.last_num) |prev| if (n <= prev) return;
-    ent.last_num = n;
-    ent.last_time = if (time.len > 0)
+    const next = if (time.len > 0)
         try gpa.dupe(u8, time)
     else
-        try std.fmt.allocPrint(gpa, "{d}", .{n});
-}
-
-fn pathFromPair(pair: std.json.Value) ?[]const u8 {
-    return switch (pair) {
-        .array => |arr| if (arr.items.len > 0) switch (arr.items[0]) {
-            .string => |s| s,
-            else => null,
-        } else null,
-        else => null,
-    };
-}
-
-fn stringField(obj: std.json.ObjectMap, name: []const u8) ?[]const u8 {
-    const v = obj.getPtr(name) orelse return null;
-    return switch (v.*) {
-        .string => |s| s,
-        else => null,
-    };
-}
-
-fn timeFromUserT(user_t: std.json.ObjectMap) []const u8 {
-    if (user_t.getPtr("start_time")) |when| return switch (when.*) {
-        .string => |s| s,
-        .number_string => |s| s,
-        .float, .integer => "",
-        else => "",
-    };
-    if (user_t.getPtr("currentEpoch")) |when| return switch (when.*) {
-        .string => |s| s,
-        else => "",
-    };
-    return "";
-}
-
-fn timeFromResultT(result_t: std.json.ObjectMap) []const u8 {
-    if (stringField(result_t, "build_epoch")) |s| return s;
-    return "";
-}
-
-fn epochFromValue(value: std.json.Value) ?f64 {
-    return switch (value) {
-        .string, .number_string => |s| parseEpoch(s),
-        .integer => |n| if (n >= 0) @floatFromInt(n) else null,
-        .float => |n| if (std.math.isFinite(n) and n >= 0) n else null,
-        else => null,
-    };
-}
-
-fn epochFromUserT(user_t: std.json.ObjectMap) ?f64 {
-    if (user_t.getPtr("start_time")) |when| return epochFromValue(when.*);
-    if (user_t.getPtr("currentEpoch")) |when| return epochFromValue(when.*);
-    return null;
-}
-
-fn epochFromResultT(result_t: std.json.ObjectMap) ?f64 {
-    if (result_t.getPtr("build_epoch")) |when| return epochFromValue(when.*);
-    return null;
+        try formatEpochAlloc(gpa, n);
+    if (ent.last_time.len > 0) gpa.free(ent.last_time);
+    ent.last_time = next;
+    ent.last_num = n;
 }
 
 fn appendHit(gpa: Allocator, hits: *std.ArrayList(Hit), hit: Hit) !void {
@@ -194,84 +152,220 @@ fn appendHit(gpa: Allocator, hits: *std.ArrayList(Hit), hit: Hit) !void {
         owned.time = try gpa.dupe(u8, hit.time);
     } else if (hit.epoch) |ep| {
         if (std.math.isFinite(ep) and ep >= 0) {
-            if (@floor(ep) == ep and ep <= 9e15) {
-                owned.time = try std.fmt.allocPrint(gpa, "{d}", .{@as(u64, @intFromFloat(ep))});
-            } else {
-                owned.time = try std.fmt.allocPrint(gpa, "{d}", .{ep});
-            }
+            owned.time = try formatEpochAlloc(gpa, ep);
         }
     }
     try hits.append(gpa, owned);
 }
 
-fn walkLibArray(gpa: Allocator, hits: *std.ArrayList(Hit), arr: std.json.Array, kind: Kind, time: []const u8, epoch: ?f64) !void {
-    for (arr.items) |item| {
-        const path = pathFromPair(item) orelse continue;
-        try appendHit(gpa, hits, .{ .kind = kind, .path = path, .time = time, .epoch = epoch });
+const Piece = struct {
+    text: []const u8 = "",
+    /// True when a JSON string was present, including an empty one.
+    present: bool = false,
+};
+
+const When = struct {
+    time: Piece = .{},
+    epoch: ?f64 = null,
+    saw_start: bool = false,
+
+    fn set(self: *When, time: Piece, epoch: ?f64) void {
+        self.time = time;
+        self.epoch = epoch;
+    }
+};
+
+/// `number_text` is set for `start_time` only: a `number_string` there keeps
+/// its source text. `currentEpoch` and `build_epoch` keep that text only
+/// when the value is a JSON string; a number that is not an integer or a
+/// finite float still supplies the epoch.
+fn takeWhen(w: *json_walk.Walker, scratch: Allocator, number_text: bool) (Allocator.Error || error{BadJson})!When {
+    _ = scratch;
+    var when: When = .{};
+    switch (try w.peek()) {
+        .string => {
+            const s = try w.takeString();
+            when.set(.{ .text = s.text, .present = true }, parseEpoch(s.text));
+        },
+        .number => {
+            const n = try w.takeNumber();
+            const v = std.json.Value.parseFromNumberSlice(n.text);
+            switch (v) {
+                .integer => |i| when.set(.{}, if (i >= 0) @floatFromInt(i) else null),
+                .float => |f| when.set(.{}, if (std.math.isFinite(f) and f >= 0) f else null),
+                .number_string => |s| {
+                    const epoch = parseEpoch(s);
+                    if (number_text) {
+                        when.set(.{ .text = s, .present = true }, epoch);
+                    } else {
+                        when.set(.{}, epoch);
+                    }
+                },
+                else => unreachable,
+            }
+        },
+        else => try w.skipValue(),
+    }
+    return when;
+}
+
+fn noteWhen(w: *json_walk.Walker, scratch: Allocator, into: *When, start: bool, number_text: bool) (Allocator.Error || error{BadJson})!void {
+    const got = try takeWhen(w, scratch, number_text);
+    if (!start and into.saw_start) return;
+    into.* = got;
+    if (start) into.saw_start = true;
+}
+
+fn takePaths(w: *json_walk.Walker, scratch: Allocator, out: *std.ArrayList(Piece)) (Allocator.Error || error{BadJson})!void {
+    switch (try w.peek()) {
+        .array_begin => {
+            try w.consume();
+            while (true) {
+                switch (try w.peek()) {
+                    .array_end => {
+                        try w.consume();
+                        return;
+                    },
+                    .array_begin => {
+                        try w.consume();
+                        if (try w.peek() != .array_end) {
+                            if (try w.peek() == .string) {
+                                const s = try w.takeString();
+                                try out.append(scratch, .{ .text = s.text, .present = true });
+                            } else {
+                                try w.skipValue();
+                            }
+                            while (try w.peek() != .array_end) try w.skipValue();
+                        }
+                        try w.consume();
+                    },
+                    else => try w.skipValue(),
+                }
+            }
+        },
+        else => try w.skipValue(),
     }
 }
 
-fn processObject(gpa: Allocator, hits: *std.ArrayList(Hit), root: std.json.ObjectMap) !void {
-    if (stringField(root, "package_path")) |path| {
-        try appendHit(gpa, hits, .{ .kind = .pkg, .path = path });
+fn takeSide(w: *json_walk.Walker, scratch: Allocator, when_key: []const u8, path_key: []const u8) (Allocator.Error || error{BadJson})!struct { object: bool, when: When, path: Piece } {
+    if (!try w.enterObject()) return .{ .object = false, .when = .{}, .path = .{} };
+    var keys: json_walk.KeySet = .{};
+    var when: When = .{};
+    var path: Piece = .{};
+    while (try w.nextKey(&keys)) |field| {
+        const start = std.mem.eql(u8, field, when_key);
+        const fallback = std.mem.eql(u8, when_key, "start_time") and std.mem.eql(u8, field, "currentEpoch");
+        if (start or fallback) {
+            try noteWhen(w, scratch, &when, start, std.mem.eql(u8, field, "start_time"));
+        } else if (std.mem.eql(u8, field, path_key)) {
+            if (try w.readString()) |s| {
+                path = .{ .text = s.text, .present = true };
+            }
+        } else try w.skipValue();
     }
-
-    const user_t = root.getPtr("userT");
-    const result_t = root.getPtr("resultT");
-
-    if (user_t) |ut_val| {
-        switch (ut_val.*) {
-            .object => |user_t_obj| {
-                const time = timeFromUserT(user_t_obj);
-                const epoch = epochFromUserT(user_t_obj);
-                if (stringField(user_t_obj, "exec_path")) |path| {
-                    try appendHit(gpa, hits, .{ .kind = .run, .path = path, .time = time, .epoch = epoch });
-                }
-                if (root.getPtr("libA")) |lib_a| {
-                    if (lib_a.* == .array) {
-                        try walkLibArray(gpa, hits, lib_a.array, .@"run-lib", time, epoch);
-                    }
-                }
-            },
-            else => {},
-        }
-    }
-
-    if (result_t) |rt_val| {
-        switch (rt_val.*) {
-            .object => |result_t_obj| {
-                const time = timeFromResultT(result_t_obj);
-                const epoch = epochFromResultT(result_t_obj);
-                if (stringField(result_t_obj, "exec_path")) |path| {
-                    try appendHit(gpa, hits, .{ .kind = .link, .path = path, .time = time, .epoch = epoch });
-                }
-                if (root.getPtr("linkA")) |link_a| {
-                    if (link_a.* == .array) {
-                        try walkLibArray(gpa, hits, link_a.array, .link, time, epoch);
-                    }
-                }
-            },
-            else => {},
-        }
-    }
+    return .{ .object = true, .when = when, .path = path };
 }
 
-fn processLmodLine(gpa: Allocator, hits: *std.ArrayList(Hit), line: []const u8) !bool {
-    const rec = loads.parseRecord(line) orelse return false;
-    try appendHit(gpa, hits, .{
-        .kind = .@"module-load",
-        .path = rec.path,
-        .module = rec.module,
-        .time = rec.time,
-        .epoch = parseEpoch(rec.time),
-    });
+/// One XALT object, backed by per-object `scratch` arena. False when the value
+/// is not an object. A repeated key or any other JSON error is `error.BadJson`.
+fn visitXaltObject(
+    scratch: Allocator,
+    slice: []const u8,
+    ctx: anytype,
+    comptime onHit: fn (@TypeOf(ctx), Hit) Allocator.Error!void,
+) (Allocator.Error || error{BadJson})!bool {
+    var w = json_walk.Walker.init(scratch, slice);
+    if (!try w.enterObject()) {
+        try w.finishDocument();
+        return false;
+    }
+    var keys: json_walk.KeySet = .{};
+
+    var pkg: Piece = .{};
+    var user_object = false;
+    var user_when: When = .{};
+    var user_path: Piece = .{};
+    var run_libs: std.ArrayList(Piece) = .empty;
+    var result_object = false;
+    var result_when: When = .{};
+    var result_path: Piece = .{};
+    var link_libs: std.ArrayList(Piece) = .empty;
+
+    while (try w.nextKey(&keys)) |key| {
+        if (std.mem.eql(u8, key, "package_path")) {
+            if (try w.readString()) |s| {
+                pkg = .{ .text = s.text, .present = true };
+            }
+        } else if (std.mem.eql(u8, key, "userT")) {
+            const side = try takeSide(&w, scratch, "start_time", "exec_path");
+            user_object = side.object;
+            user_when = side.when;
+            user_path = side.path;
+        } else if (std.mem.eql(u8, key, "libA")) {
+            try takePaths(&w, scratch, &run_libs);
+        } else if (std.mem.eql(u8, key, "resultT")) {
+            const side = try takeSide(&w, scratch, "build_epoch", "exec_path");
+            result_object = side.object;
+            result_when = side.when;
+            result_path = side.path;
+        } else if (std.mem.eql(u8, key, "linkA")) {
+            try takePaths(&w, scratch, &link_libs);
+        } else {
+            try w.skipValue();
+        }
+    }
+    try w.finishDocument();
+
+    if (pkg.present) try onHit(ctx, .{ .kind = .pkg, .path = pkg.text });
+    if (user_object) {
+        if (user_path.present) {
+            try onHit(ctx, .{
+                .kind = .run,
+                .path = user_path.text,
+                .time = user_when.time.text,
+                .epoch = user_when.epoch,
+            });
+        }
+        for (run_libs.items) |path| {
+            try onHit(ctx, .{
+                .kind = .@"run-lib",
+                .path = path.text,
+                .time = user_when.time.text,
+                .epoch = user_when.epoch,
+            });
+        }
+    }
+    if (result_object) {
+        if (result_path.present) {
+            try onHit(ctx, .{
+                .kind = .link,
+                .path = result_path.text,
+                .time = result_when.time.text,
+                .epoch = result_when.epoch,
+            });
+        }
+        for (link_libs.items) |path| {
+            try onHit(ctx, .{
+                .kind = .link,
+                .path = path.text,
+                .time = result_when.time.text,
+                .epoch = result_when.epoch,
+            });
+        }
+    }
     return true;
 }
 
-/// Parse every XALT and Lmod hit in `text` once, without filtering paths.
-pub fn parseHits(gpa: Allocator, text: []const u8) (Allocator.Error || error{BadJson})![]Hit {
-    var hits: std.ArrayList(Hit) = .empty;
-    errdefer hits.deinit(gpa);
+/// Stream every XALT and Lmod hit in `text` to `onHit` without materializing an
+/// intermediate slice. Slices in `Hit` are borrowed and valid only during `onHit`.
+pub fn visitHits(
+    gpa: Allocator,
+    text: []const u8,
+    ctx: anytype,
+    comptime onHit: fn (@TypeOf(ctx), Hit) Allocator.Error!void,
+) (Allocator.Error || error{BadJson})!void {
+    var scratch_arena = std.heap.ArenaAllocator.init(gpa);
+    defer scratch_arena.deinit();
     var at: usize = 0;
     var has_non_ws = false;
     var saw_record = false;
@@ -282,42 +376,62 @@ pub fn parseHits(gpa: Allocator, text: []const u8) (Allocator.Error || error{Bad
         if (text[at] == '{') {
             const item = (try runs.nextObject(text, at)) orelse break;
             at = item.end;
-            const parsed = std.json.parseFromSlice(std.json.Value, gpa, item.slice, .{}) catch |err| switch (err) {
-                error.OutOfMemory => return error.OutOfMemory,
-                else => return error.BadJson,
-            };
-            defer parsed.deinit();
-            const root = switch (parsed.value) {
-                .object => |obj| obj,
-                else => continue,
-            };
-            saw_record = true;
-            try processObject(gpa, &hits, root);
+            defer _ = scratch_arena.reset(.retain_capacity);
+            if (try visitXaltObject(scratch_arena.allocator(), item.slice, ctx, onHit)) saw_record = true;
             continue;
         }
         const end = std.mem.indexOfScalarPos(u8, text, at, '\n') orelse text.len;
         const line = std.mem.trimEnd(u8, text[at..end], "\r");
-        if (try processLmodLine(gpa, &hits, line)) saw_record = true;
+        if (loads.parseRecord(line)) |rec| {
+            try onHit(ctx, .{
+                .kind = .@"module-load",
+                .path = rec.path,
+                .module = rec.module,
+                .time = rec.time,
+                .epoch = parseEpoch(rec.time),
+            });
+            saw_record = true;
+        }
         at = if (end < text.len) end + 1 else end;
     }
     if (has_non_ws and !saw_record) return error.BadJson;
-    return try hits.toOwnedSlice(gpa);
 }
 
-pub fn scanText(gpa: Allocator, table: *Table, prefix: []const u8, text: []const u8) (Allocator.Error || error{BadJson})!void {
-    const hits = try parseHits(gpa, text);
-    defer {
-        for (hits) |hit| {
+/// Parse every XALT and Lmod hit in `text` once, without filtering paths.
+pub fn parseHits(gpa: Allocator, text: []const u8) (Allocator.Error || error{BadJson})![]Hit {
+    var hits: std.ArrayList(Hit) = .empty;
+    errdefer {
+        for (hits.items) |hit| {
             gpa.free(hit.path);
             if (hit.module) |m| gpa.free(m);
             if (hit.time.len > 0) gpa.free(hit.time);
         }
-        gpa.free(hits);
+        hits.deinit(gpa);
     }
-    for (hits) |hit| {
-        if (!underPrefix(prefix, hit.path)) continue;
-        try noteHit(gpa, table, hit.kind, hit.path, hit.time, hit.epoch);
-    }
+    const Collect = struct {
+        gpa: Allocator,
+        hits: *std.ArrayList(Hit),
+
+        fn call(self: @This(), hit: Hit) Allocator.Error!void {
+            try appendHit(self.gpa, self.hits, hit);
+        }
+    };
+    try visitHits(gpa, text, Collect{ .gpa = gpa, .hits = &hits }, Collect.call);
+    return try hits.toOwnedSlice(gpa);
+}
+
+pub fn scanText(gpa: Allocator, table: *Table, prefix: []const u8, text: []const u8) (Allocator.Error || error{BadJson})!void {
+    const Sink = struct {
+        gpa: Allocator,
+        table: *Table,
+        prefix: []const u8,
+
+        fn call(self: @This(), hit: Hit) Allocator.Error!void {
+            if (!underPrefix(self.prefix, hit.path)) return;
+            try noteHit(self.gpa, self.table, hit.kind, hit.path, hit.time, hit.epoch);
+        }
+    };
+    try visitHits(gpa, text, Sink{ .gpa = gpa, .table = table, .prefix = prefix }, Sink.call);
 }
 
 const Row = struct {
@@ -344,16 +458,24 @@ pub fn formatText(gpa: Allocator, prefix: []const u8, table: *Table) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
     if (rows.items.len == 0) {
-        try out.print(gpa, "nothing under {f}\n", .{utf8_text.text(prefix)});
+        try out.appendSlice(gpa, "nothing under ");
+        try utf8_text.appendUtf8(gpa, &out, prefix);
+        try out.append(gpa, '\n');
         return try out.toOwnedSlice(gpa);
     }
+    try out.ensureTotalCapacity(gpa, rows.items.len * 80);
+    var num_buf: [32]u8 = undefined;
     for (rows.items) |row| {
-        try out.print(gpa, "path={f} kind={s} last={f} count={d}\n", .{
-            utf8_text.text(row.path),
-            row.kind.name(),
-            utf8_text.text(row.entry.last_time),
-            row.entry.count,
-        });
+        try out.appendSlice(gpa, "path=");
+        try utf8_text.appendUtf8(gpa, &out, row.path);
+        try out.appendSlice(gpa, " kind=");
+        try out.appendSlice(gpa, row.kind.name());
+        try out.appendSlice(gpa, " last=");
+        try utf8_text.appendUtf8(gpa, &out, row.entry.last_time);
+        try out.appendSlice(gpa, " count=");
+        const count_str = std.fmt.bufPrint(&num_buf, "{d}", .{row.entry.count}) catch unreachable;
+        try out.appendSlice(gpa, count_str);
+        try out.append(gpa, '\n');
     }
     return try out.toOwnedSlice(gpa);
 }
@@ -401,15 +523,21 @@ pub fn formatJson(gpa: Allocator, prefix: []const u8, table: *Table) ![]u8 {
 }
 
 fn readLog(gpa: Allocator, path: []const u8) ?[]u8 {
-    const opened = fsx.openRegular(fsx.cwd, path, false) catch |err| {
+    const fd = fsx.openReadOnlyNoAtime(fsx.cwd, path, false) catch |err| {
         warn("cannot read {s}: {s}", .{ path, @errorName(err) });
         return null;
     };
-    defer sys.close(opened.fd);
-    return fsx.readAll(gpa, opened.fd, read_limit) catch |err| {
+    defer sys.close(fd);
+    if (runs.rejectNonRegular(fd)) |err| {
+        warn("cannot read {s}: {s}", .{ path, @errorName(err) });
+        return null;
+    }
+    const text = fsx.readAll(gpa, fd, read_limit) catch |err| {
         warn("cannot read {s}: {s}", .{ path, @errorName(err) });
         return null;
     };
+    fsx.adviseDontNeed(fd);
+    return text;
 }
 
 const used_cli = cli_parse.make(.{

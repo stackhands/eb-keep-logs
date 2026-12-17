@@ -54,13 +54,73 @@ pub fn field(line: []const u8, key: []const u8) ?[]const u8 {
 }
 
 /// One tracking record, or none when a field is missing.
+/// Single-pass token scanner preserving exact first-match semantics (including
+/// rejecting an empty value on a field's first occurrence).
 pub fn parseRecord(line: []const u8) ?Record {
+    var user: ?[]const u8 = null;
+    var module: ?[]const u8 = null;
+    var path: ?[]const u8 = null;
+    var host: ?[]const u8 = null;
+    var time: ?[]const u8 = null;
+    var found: u8 = 0;
+
+    var i: usize = 0;
+    while (i < line.len) {
+        while (i < line.len and std.ascii.isWhitespace(line[i])) : (i += 1) {}
+        if (i >= line.len) break;
+        const tok_start = i;
+        while (i < line.len and !std.ascii.isWhitespace(line[i])) : (i += 1) {}
+        const tok = line[tok_start..i];
+        // Shortest valid key=val is 5 bytes ("user=x", "path=x", "host=x", "time=x" => >= 6).
+        if (tok.len < 5) continue;
+        if (tok[4] == '=') {
+            const val = tok[5..];
+            if (std.mem.eql(u8, tok[0..4], "user")) {
+                if (user == null) {
+                    if (val.len == 0) return null;
+                    user = val;
+                    found += 1;
+                    if (found == 5) break;
+                }
+            } else if (std.mem.eql(u8, tok[0..4], "path")) {
+                if (path == null) {
+                    if (val.len == 0) return null;
+                    path = val;
+                    found += 1;
+                    if (found == 5) break;
+                }
+            } else if (std.mem.eql(u8, tok[0..4], "host")) {
+                if (host == null) {
+                    if (val.len == 0) return null;
+                    host = val;
+                    found += 1;
+                    if (found == 5) break;
+                }
+            } else if (std.mem.eql(u8, tok[0..4], "time")) {
+                if (time == null) {
+                    if (val.len == 0) return null;
+                    time = val;
+                    found += 1;
+                    if (found == 5) break;
+                }
+            }
+        } else if (tok.len >= 7 and tok[6] == '=' and std.mem.eql(u8, tok[0..6], "module")) {
+            const val = tok[7..];
+            if (module == null) {
+                if (val.len == 0) return null;
+                module = val;
+                found += 1;
+                if (found == 5) break;
+            }
+        }
+    }
+    if (found != 5) return null;
     return .{
-        .user = field(line, "user") orelse return null,
-        .module = field(line, "module") orelse return null,
-        .path = field(line, "path") orelse return null,
-        .host = field(line, "host") orelse return null,
-        .time = field(line, "time") orelse return null,
+        .user = user.?,
+        .module = module.?,
+        .path = path.?,
+        .host = host.?,
+        .time = time.?,
     };
 }
 
@@ -81,9 +141,11 @@ const JsonReport = struct {
 fn collectLoads(gpa: Allocator, text: []const u8, module: []const u8) Allocator.Error![]JsonLoad {
     var loads: std.ArrayList(JsonLoad) = .empty;
     errdefer loads.deinit(gpa);
+    const finder = common.simd.Finder.init(module);
     var it = std.mem.splitScalar(u8, text, '\n');
     while (it.next()) |raw| {
         const line = std.mem.trimEnd(u8, raw, "\r");
+        if (module.len > 0 and !finder.contains(line)) continue;
         const rec = parseRecord(line) orelse continue;
         if (!std.mem.eql(u8, rec.module, module)) continue;
         try loads.append(gpa, .{
@@ -110,25 +172,48 @@ pub fn formatJson(gpa: Allocator, module: []const u8, items: []const JsonLoad) !
 /// The loads of `module` in `text`, one line each, in file order. No load
 /// is the line `no load of NAME`.
 pub fn formatLoads(gpa: Allocator, text: []const u8, module: []const u8) Allocator.Error![]u8 {
-    const items = try collectLoads(gpa, text, module);
-    defer gpa.free(items);
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
-    for (items) |row| try out.print(gpa, "user={s} host={s} time={s} path={s}\n", .{ row.user, row.host, row.time, row.path });
-    if (items.len == 0) try out.print(gpa, "no load of {f}\n", .{utf8_text.text(module)});
+    const finder = common.simd.Finder.init(module);
+    var n: usize = 0;
+    var it = std.mem.splitScalar(u8, text, '\n');
+    while (it.next()) |raw| {
+        const line = std.mem.trimEnd(u8, raw, "\r");
+        if (module.len > 0 and !finder.contains(line)) continue;
+        const rec = parseRecord(line) orelse continue;
+        if (!std.mem.eql(u8, rec.module, module)) continue;
+        try out.appendSlice(gpa, "user=");
+        try utf8_text.appendUtf8(gpa, &out, rec.user);
+        try out.appendSlice(gpa, " host=");
+        try utf8_text.appendUtf8(gpa, &out, rec.host);
+        try out.appendSlice(gpa, " time=");
+        try utf8_text.appendUtf8(gpa, &out, rec.time);
+        try out.appendSlice(gpa, " path=");
+        try utf8_text.appendUtf8(gpa, &out, rec.path);
+        try out.append(gpa, '\n');
+        n += 1;
+    }
+    if (n == 0) try out.print(gpa, "no load of {f}\n", .{utf8_text.text(module)});
     return try out.toOwnedSlice(gpa);
 }
 
 fn readLog(gpa: Allocator, path: []const u8) ?[]u8 {
-    const opened = fsx.openRegular(fsx.cwd, path, false) catch |err| {
+    const fd = fsx.openReadOnlyNoAtime(fsx.cwd, path, false) catch |err| {
         warn("cannot read {s}: {s}", .{ path, @errorName(err) });
         return null;
     };
-    defer sys.close(opened.fd);
-    return fsx.readAll(gpa, opened.fd, read_limit) catch |err| {
+    defer sys.close(fd);
+    const runs = @import("runs.zig");
+    if (runs.rejectNonRegular(fd)) |err| {
+        warn("cannot read {s}: {s}", .{ path, @errorName(err) });
+        return null;
+    }
+    const text = fsx.readAll(gpa, fd, read_limit) catch |err| {
         warn("cannot read {s}: {s}", .{ path, @errorName(err) });
         return null;
     };
+    fsx.adviseDontNeed(fd);
+    return text;
 }
 
 const loads_cli = cli_parse.make(.{

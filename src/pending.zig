@@ -30,15 +30,22 @@ fn warn(comptime fmt: []const u8, args: anytype) void {
 }
 
 fn readLog(gpa: Allocator, path: []const u8) ?[]u8 {
-    const opened = fsx.openRegular(fsx.cwd, path, false) catch |err| {
+    const fd = fsx.openReadOnlyNoAtime(fsx.cwd, path, false) catch |err| {
         warn("cannot read {s}: {s}", .{ path, @errorName(err) });
         return null;
     };
-    defer sys.close(opened.fd);
-    return fsx.readAll(gpa, opened.fd, read_limit) catch |err| {
+    defer sys.close(fd);
+    const runs = @import("runs.zig");
+    if (runs.rejectNonRegular(fd)) |err| {
+        warn("cannot read {s}: {s}", .{ path, @errorName(err) });
+        return null;
+    }
+    const text = fsx.readAll(gpa, fd, read_limit) catch |err| {
         warn("cannot read {s}: {s}", .{ path, @errorName(err) });
         return null;
     };
+    fsx.adviseDontNeed(fd);
+    return text;
 }
 
 fn trim(line: []const u8) []const u8 {
@@ -47,18 +54,34 @@ fn trim(line: []const u8) []const u8 {
 
 const Mark = struct { build: bool, name: []const u8 };
 
+const module_key_finder = common.simd.Finder.init("(module:");
+
+/// Scan `line` once for a dry-run status bracket (`[ ]`, `[F]`, `[R]`, `[x]`).
+/// Returns `null` if none present, `true` if buildable, `false` if `[x]` only.
+fn scanBracketStatus(line: []const u8) ?bool {
+    var seen_installed = false;
+    var pos: usize = 0;
+    while (common.simd.findBytePos(line, pos, '[')) |idx| {
+        if (idx + 2 < line.len and line[idx + 2] == ']') {
+            switch (line[idx + 1]) {
+                ' ', 'F', 'R' => return true,
+                'x' => seen_installed = true,
+                else => {},
+            }
+        }
+        pos = idx + 1;
+    }
+    return if (seen_installed) false else null;
+}
+
 fn moduleLine(line: []const u8) ?Mark {
     const key = "(module:";
-    const at = std.mem.indexOf(u8, line, key) orelse return null;
+    const at = module_key_finder.find(line) orelse return null;
     var name = std.mem.trim(u8, line[at + key.len ..], " \t");
     if (std.mem.endsWith(u8, name, ")")) name = name[0 .. name.len - 1];
     name = std.mem.trim(u8, name, " \t");
     if (name.len == 0) return null;
-    const build = std.mem.indexOf(u8, line, "[ ]") != null or
-        std.mem.indexOf(u8, line, "[F]") != null or
-        std.mem.indexOf(u8, line, "[R]") != null;
-    const known = build or std.mem.indexOf(u8, line, "[x]") != null;
-    if (!known) return null;
+    const build = scanBracketStatus(line) orelse return null;
     return .{ .build = build, .name = name };
 }
 
@@ -66,7 +89,7 @@ fn missingLine(line: []const u8) ?[]const u8 {
     const text = trim(line);
     if (!std.mem.startsWith(u8, text, "*")) return null;
     const rest = trim(text[1..]);
-    if (std.mem.indexOf(u8, rest, "(module:") != null) return null;
+    if (module_key_finder.find(rest) != null) return null;
     const open = std.mem.indexOf(u8, rest, " (") orelse return null;
     const name = rest[0..open];
     const tail = rest[open + 2 ..];
@@ -81,14 +104,14 @@ fn terseLine(line: []const u8) ?Mark {
     if (status != 'x' and status != '-' and status != 'F' and status != 'R') return null;
     const path = text[2..];
     if (!std.mem.endsWith(u8, path, ".eb")) return null;
-    if (std.mem.indexOfScalar(u8, path, ' ') != null) return null;
+    if (common.simd.findByte(path, ' ') != null) return null;
     return .{ .build = status != 'x', .name = path };
 }
 
 fn barePath(line: []const u8) ?[]const u8 {
     const text = trim(line);
     if (text.len == 0 or std.mem.startsWith(u8, text, "==")) return null;
-    if (std.mem.indexOfScalar(u8, text, ' ') != null) return null;
+    if (common.simd.findByte(text, ' ') != null) return null;
     if (!std.mem.endsWith(u8, text, ".eb")) return null;
     return text;
 }
@@ -104,15 +127,12 @@ fn isTerseStart(text: []const u8) bool {
 
 fn moduleClosed(line: []const u8) bool {
     const key = "(module:";
-    const at = std.mem.indexOf(u8, line, key) orelse return false;
-    return std.mem.indexOfScalarPos(u8, line, at + key.len, ')') != null;
+    const at = module_key_finder.find(line) orelse return false;
+    return common.simd.findBytePos(line, at + key.len, ')') != null;
 }
 
 fn hasStatus(text: []const u8) bool {
-    return std.mem.indexOf(u8, text, "[ ]") != null or
-        std.mem.indexOf(u8, text, "[x]") != null or
-        std.mem.indexOf(u8, text, "[F]") != null or
-        std.mem.indexOf(u8, text, "[R]") != null;
+    return scanBracketStatus(text) != null;
 }
 
 /// A line that is `*` or that starts with `* `. EasyBuild's rich output
@@ -149,35 +169,51 @@ fn chompCr(line: []const u8) []const u8 {
     return std.mem.trimEnd(u8, line, "\r");
 }
 
-/// Join a record that wraps onto the following lines. A finished line is
-/// copied through. The result uses `\n` and keeps a trailing newline.
-fn unwrapReport(gpa: Allocator, text: []const u8) Allocator.Error![]u8 {
-    var raw: std.ArrayList([]const u8) = .empty;
-    defer raw.deinit(gpa);
-    var it = std.mem.splitScalar(u8, text, '\n');
-    while (it.next()) |line| try raw.append(gpa, chompCr(line));
-    var n = raw.items.len;
-    if (n > 0 and raw.items[n - 1].len == 0 and std.mem.endsWith(u8, text, "\n")) n -= 1;
-
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(gpa);
-    var cur: std.ArrayList(u8) = .empty;
-    defer cur.deinit(gpa);
-    var i: usize = 0;
-    while (i < n) {
-        if (out.items.len > 0) try out.append(gpa, '\n');
-        cur.clearRetainingCapacity();
-        try cur.appendSlice(gpa, raw.items[i]);
-        i += 1;
-        while (i < n and unfinished(cur.items) and trim(raw.items[i]).len != 0 and !startsRecord(raw.items[i])) {
-            try cur.appendSlice(gpa, raw.items[i]);
-            i += 1;
-        }
-        try out.appendSlice(gpa, cur.items);
-    }
-    if (std.mem.endsWith(u8, text, "\n")) try out.append(gpa, '\n');
-    return try out.toOwnedSlice(gpa);
+fn lineAt(text: []const u8, i: usize) struct { line: []const u8, next: usize } {
+    const end = common.simd.findBytePos(text, i, '\n') orelse text.len;
+    return .{
+        .line = chompCr(text[i..end]),
+        .next = if (end < text.len) end + 1 else end,
+    };
 }
+
+/// Zero-copy streaming iterator over unwrapped logical lines of a report.
+/// Unwrapped lines are returned directly as slices of `text`; only wrapped
+/// lines touch the single reusable `scratch` buffer.
+const RecordIter = struct {
+    text: []const u8,
+    i: usize = 0,
+    scratch: std.ArrayList(u8) = .empty,
+
+    fn deinit(self: *RecordIter, gpa: Allocator) void {
+        self.scratch.deinit(gpa);
+    }
+
+    fn reset(self: *RecordIter) void {
+        self.i = 0;
+        self.scratch.clearRetainingCapacity();
+    }
+
+    fn next(self: *RecordIter, gpa: Allocator) Allocator.Error!?[]const u8 {
+        if (self.i >= self.text.len) return null;
+        const first = lineAt(self.text, self.i);
+        self.i = first.next;
+        if (self.i >= self.text.len or !unfinished(first.line)) return first.line;
+        const peek = lineAt(self.text, self.i);
+        if (trim(peek.line).len == 0 or startsRecord(peek.line)) return first.line;
+        self.scratch.clearRetainingCapacity();
+        try self.scratch.appendSlice(gpa, first.line);
+        try self.scratch.appendSlice(gpa, peek.line);
+        self.i = peek.next;
+        while (self.i < self.text.len) {
+            const nxt = lineAt(self.text, self.i);
+            if (trim(nxt.line).len == 0 or startsRecord(nxt.line) or !unfinished(self.scratch.items)) break;
+            try self.scratch.appendSlice(gpa, nxt.line);
+            self.i = nxt.next;
+        }
+        return self.scratch.items;
+    }
+};
 
 const ReportMode = enum { module, terse, missing, bare };
 
@@ -192,49 +228,155 @@ const JsonReport = struct {
     entries: []const JsonEntry,
 };
 
-fn reportMode(text: []const u8) error{NotAReport}!ReportMode {
+pub fn formatJson(gpa: Allocator, items: []const JsonEntry) ![]u8 {
+    const report: JsonReport = .{ .entries = items };
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    try std.json.Stringify.value(report, .{}, &out.writer);
+    try out.writer.writeAll("\n");
+    return try out.toOwnedSlice();
+}
+
+/// Lines still to build. `nothing to build` when the report has none.
+/// `error.NotAReport` when the text is neither shape.
+///
+/// Single-pass fast path for `.module` reports (dry-run output): streams
+/// unwrapped records without copying the file and emits directly into `out`.
+pub fn formatPending(gpa: Allocator, text: []const u8) (Allocator.Error || error{NotAReport})![]u8 {
+    var iter: RecordIter = .{ .text = text };
+    defer iter.deinit(gpa);
+
+    var mod_out: std.ArrayList(u8) = .empty;
+    defer mod_out.deinit(gpa);
+
     var modules: usize = 0;
     var terse: usize = 0;
     var missing: usize = 0;
     var bare: usize = 0;
     var other: usize = 0;
-    var it = std.mem.splitScalar(u8, text, '\n');
-    while (it.next()) |raw| {
+
+    while (try iter.next(gpa)) |raw| {
         const line = trim(raw);
         if (line.len == 0 or std.mem.startsWith(u8, line, "==")) continue;
-        if (moduleLine(line) != null) {
+        if (moduleLine(line)) |mark| {
             modules += 1;
-        } else if (terseLine(line) != null) {
-            terse += 1;
-        } else if (missingLine(line) != null) {
-            missing += 1;
-        } else if (barePath(line) != null) {
-            bare += 1;
-        } else other += 1;
+            if (mark.build) {
+                try mod_out.appendSlice(gpa, "build ");
+                try utf8_text.appendUtf8(gpa, &mod_out, mark.name);
+                try mod_out.append(gpa, '\n');
+            }
+        } else if (modules == 0) {
+            if (terseLine(line) != null) {
+                terse += 1;
+            } else if (missingLine(line) != null) {
+                missing += 1;
+            } else if (barePath(line) != null) {
+                bare += 1;
+            } else {
+                other += 1;
+            }
+        }
     }
-    return if (modules > 0)
-        .module
-    else if (terse > 0)
+
+    if (modules > 0) {
+        if (mod_out.items.len == 0) try mod_out.appendSlice(gpa, "nothing to build\n");
+        return try mod_out.toOwnedSlice(gpa);
+    }
+
+    const mode: ReportMode = if (terse > 0)
         .terse
     else if (missing > 0)
         .missing
     else if (bare > 0 and other == 0)
         .bare
     else
-        error.NotAReport;
-}
+        return error.NotAReport;
 
-fn collectEntries(gpa: Allocator, text: []const u8, mode: ReportMode) Allocator.Error![]JsonEntry {
-    var entries: std.ArrayList(JsonEntry) = .empty;
-    errdefer entries.deinit(gpa);
-    var it = std.mem.splitScalar(u8, text, '\n');
-    while (it.next()) |raw| {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    var n: usize = 0;
+    iter.reset();
+    while (try iter.next(gpa)) |raw| {
         const line = trim(raw);
         switch (mode) {
-            .module => if (moduleLine(line)) |mark| {
+            .module => unreachable,
+            .terse => if (terseLine(line)) |mark| {
                 if (!mark.build) continue;
-                try entries.append(gpa, .{ .action = "build", .name = try utf8_text.utf8(gpa, mark.name) });
+                try out.appendSlice(gpa, "build ");
+                try utf8_text.appendUtf8(gpa, &out, mark.name);
+                try out.append(gpa, '\n');
+                n += 1;
             },
+            .missing => if (missingLine(line)) |name| {
+                try out.appendSlice(gpa, "missing ");
+                try utf8_text.appendUtf8(gpa, &out, name);
+                try out.append(gpa, '\n');
+                n += 1;
+            },
+            .bare => if (barePath(line)) |path| {
+                try out.appendSlice(gpa, "missing ");
+                try utf8_text.appendUtf8(gpa, &out, path);
+                try out.append(gpa, '\n');
+                n += 1;
+            },
+        }
+    }
+    if (n == 0) try out.appendSlice(gpa, "nothing to build\n");
+    return try out.toOwnedSlice(gpa);
+}
+
+fn collectPendingJsonEntries(gpa: Allocator, text: []const u8) (Allocator.Error || error{NotAReport})![]JsonEntry {
+    var iter: RecordIter = .{ .text = text };
+    defer iter.deinit(gpa);
+
+    var mod_entries: std.ArrayList(JsonEntry) = .empty;
+    defer mod_entries.deinit(gpa);
+
+    var modules: usize = 0;
+    var terse: usize = 0;
+    var missing: usize = 0;
+    var bare: usize = 0;
+    var other: usize = 0;
+
+    while (try iter.next(gpa)) |raw| {
+        const line = trim(raw);
+        if (line.len == 0 or std.mem.startsWith(u8, line, "==")) continue;
+        if (moduleLine(line)) |mark| {
+            modules += 1;
+            if (mark.build) {
+                try mod_entries.append(gpa, .{ .action = "build", .name = try utf8_text.utf8(gpa, mark.name) });
+            }
+        } else if (modules == 0) {
+            if (terseLine(line) != null) {
+                terse += 1;
+            } else if (missingLine(line) != null) {
+                missing += 1;
+            } else if (barePath(line) != null) {
+                bare += 1;
+            } else {
+                other += 1;
+            }
+        }
+    }
+
+    if (modules > 0) return try mod_entries.toOwnedSlice(gpa);
+
+    const mode: ReportMode = if (terse > 0)
+        .terse
+    else if (missing > 0)
+        .missing
+    else if (bare > 0 and other == 0)
+        .bare
+    else
+        return error.NotAReport;
+
+    var entries: std.ArrayList(JsonEntry) = .empty;
+    errdefer entries.deinit(gpa);
+    iter.reset();
+    while (try iter.next(gpa)) |raw| {
+        const line = trim(raw);
+        switch (mode) {
+            .module => unreachable,
             .terse => if (terseLine(line)) |mark| {
                 if (!mark.build) continue;
                 try entries.append(gpa, .{ .action = "build", .name = try utf8_text.utf8(gpa, mark.name) });
@@ -248,34 +390,6 @@ fn collectEntries(gpa: Allocator, text: []const u8, mode: ReportMode) Allocator.
         }
     }
     return try entries.toOwnedSlice(gpa);
-}
-
-pub fn formatJson(gpa: Allocator, items: []const JsonEntry) ![]u8 {
-    const report: JsonReport = .{ .entries = items };
-    var out: std.Io.Writer.Allocating = .init(gpa);
-    defer out.deinit();
-    try std.json.Stringify.value(report, .{}, &out.writer);
-    try out.writer.writeAll("\n");
-    return try out.toOwnedSlice();
-}
-
-/// Lines still to build. `nothing to build` when the report has none.
-/// `error.NotAReport` when the text is neither shape.
-pub fn formatPending(gpa: Allocator, text: []const u8) (Allocator.Error || error{NotAReport})![]u8 {
-    const plain = try unwrapReport(gpa, text);
-    defer gpa.free(plain);
-    return formatPendingPlain(gpa, plain);
-}
-
-fn formatPendingPlain(gpa: Allocator, text: []const u8) (Allocator.Error || error{NotAReport})![]u8 {
-    const mode = try reportMode(text);
-    const items = try collectEntries(gpa, text, mode);
-    defer gpa.free(items);
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(gpa);
-    for (items) |e| try out.print(gpa, "{s} {s}\n", .{ e.action, e.name });
-    if (items.len == 0) try out.appendSlice(gpa, "nothing to build\n");
-    return try out.toOwnedSlice(gpa);
 }
 
 const pending_cli = cli_parse.make(.{
@@ -298,18 +412,17 @@ pub fn cmdPending(gpa: Allocator, args: []const []const u8) u8 {
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const plain = unwrapReport(arena, text) catch die("out of memory", .{});
     const body = if (json_out) blk: {
-        const mode = reportMode(plain) catch |err| switch (err) {
+        const items = collectPendingJsonEntries(arena, text) catch |err| switch (err) {
             error.NotAReport => {
                 warn("pending: {s} is not a dry-run or missing-modules report", .{path});
                 return 2;
             },
+            error.OutOfMemory => die("out of memory", .{}),
         };
-        const items = collectEntries(arena, plain, mode) catch die("out of memory", .{});
         break :blk formatJson(arena, items) catch die("out of memory", .{});
     } else blk: {
-        break :blk formatPendingPlain(arena, plain) catch |err| switch (err) {
+        break :blk formatPending(arena, text) catch |err| switch (err) {
             error.NotAReport => {
                 warn("pending: {s} is not a dry-run or missing-modules report", .{path});
                 return 2;

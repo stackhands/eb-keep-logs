@@ -19,7 +19,23 @@ pub fn text(s: []const u8) std.fmt.Alt([]const u8, write) {
     return .{ .data = s };
 }
 
+pub fn appendUtf8(gpa: Allocator, out: *std.ArrayList(u8), s: []const u8) Allocator.Error!void {
+    if (std.unicode.utf8ValidateSlice(s)) return out.appendSlice(gpa, s);
+    var i: usize = 0;
+    while (i < s.len) {
+        const n: usize = std.unicode.utf8ByteSequenceLength(s[i]) catch 0;
+        if (n > 0 and i + n <= s.len) if (std.unicode.utf8Decode(s[i..][0..n])) |_| {
+            try out.appendSlice(gpa, s[i..][0..n]);
+            i += n;
+            continue;
+        } else |_| {};
+        try out.appendSlice(gpa, "\u{FFFD}");
+        i += 1;
+    }
+}
+
 fn write(s: []const u8, w: *std.Io.Writer) std.Io.Writer.Error!void {
+    if (std.unicode.utf8ValidateSlice(s)) return w.writeAll(s);
     var i: usize = 0;
     while (i < s.len) {
         const n: usize = std.unicode.utf8ByteSequenceLength(s[i]) catch 0;

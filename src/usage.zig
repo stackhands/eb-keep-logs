@@ -1,5 +1,6 @@
 //! `usage`: installed software with, or without, XALT and Lmod usage hits.
 const std = @import("std");
+const linux = std.os.linux;
 const common = @import("zig_common");
 const sys = common.sys;
 const fsx = common.fsx;
@@ -11,6 +12,15 @@ const utf8_text = @import("utf8_text.zig");
 const Allocator = std.mem.Allocator;
 const tool = "eb-keep-logs";
 const read_limit: usize = 64 * 1024 * 1024;
+const dir_buf_len: usize = 64 * 1024;
+const stat_nofollow_cached: u32 = linux.AT.SYMLINK_NOFOLLOW | linux.AT.NO_AUTOMOUNT | linux.AT.STATX_DONT_SYNC;
+
+fn isDirEntry(dir: fsx.fd_t, e: fsx.Entry) bool {
+    if (e.type == fsx.DT.DIR) return true;
+    if (e.type != fsx.DT.UNKNOWN) return false;
+    const st = fsx.statAtFlags(dir, e.name, stat_nofollow_cached, fsx.meta_statx_mask) catch return false;
+    return st.isDir();
+}
 
 const Selection = enum {
     all,
@@ -46,15 +56,32 @@ fn warn(comptime fmt: []const u8, args: anytype) void {
 }
 
 fn readLog(gpa: Allocator, path: []const u8) ?[]u8 {
-    const opened = fsx.openRegular(fsx.cwd, path, false) catch |err| {
+    const fd = fsx.openReadOnlyNoAtime(fsx.cwd, path, false) catch |err| {
         warn("cannot read {s}: {s}", .{ path, @errorName(err) });
         return null;
     };
-    defer sys.close(opened.fd);
-    return fsx.readAll(gpa, opened.fd, read_limit) catch |err| {
+    defer sys.close(fd);
+    const runs = @import("runs.zig");
+    if (runs.rejectNonRegular(fd)) |err| {
+        warn("cannot read {s}: {s}", .{ path, @errorName(err) });
+        return null;
+    }
+    const text = fsx.readAll(gpa, fd, read_limit) catch |err| {
         warn("cannot read {s}: {s}", .{ path, @errorName(err) });
         return null;
     };
+    fsx.adviseDontNeed(fd);
+    return text;
+}
+
+const PkgDir = struct {
+    name: []u8,
+    ino: u64,
+};
+
+fn cmpPkgDirIno(_: void, a: PkgDir, b: PkgDir) bool {
+    if (a.ino == b.ino) return std.mem.lessThan(u8, a.name, b.name);
+    return a.ino < b.ino;
 }
 
 fn inventory(gpa: Allocator, arena: Allocator, software: []const u8) !Table {
@@ -62,46 +89,60 @@ fn inventory(gpa: Allocator, arena: Allocator, software: []const u8) !Table {
         die("SOFTWARE {s} is not a directory", .{software});
     defer sys.close(root);
     var table: Table = .empty;
-    var names = fsx.DirIter.init(gpa, root) catch
-        die("cannot read SOFTWARE {s}", .{software});
-    defer names.deinit(gpa);
-    while (names.next() catch |err|
-        die("cannot read SOFTWARE {s}: {t}", .{ software, err })) |name_entry|
+    var dir_buf: [dir_buf_len]u8 align(8) = undefined;
+    var pkg_names: std.ArrayList(PkgDir) = .empty;
+    defer {
+        for (pkg_names.items) |p| gpa.free(p.name);
+        pkg_names.deinit(gpa);
+    }
     {
-        if (name_entry.name.len == 0 or name_entry.name[0] == '.') continue;
-        if ((fsx.entryType(root, name_entry) catch continue) != fsx.DT.DIR) continue;
-        const name_dir = fsx.openDir(root, name_entry.name, false) catch |err| {
-            warn("cannot open SOFTWARE {s}/{s}: {t}", .{ software, name_entry.name, err });
+        var names = fsx.DirIter.initBorrowed(root, &dir_buf);
+        defer names.deinit(gpa);
+        while (names.next() catch |err|
+            die("cannot read SOFTWARE {s}: {t}", .{ software, err })) |name_entry|
+        {
+            if (name_entry.name.len == 0 or name_entry.name[0] == '.') continue;
+            if (!isDirEntry(root, name_entry)) continue;
+            const copy = gpa.dupe(u8, name_entry.name) catch die("out of memory", .{});
+            pkg_names.append(gpa, .{ .name = copy, .ino = name_entry.ino }) catch {
+                gpa.free(copy);
+                die("out of memory", .{});
+            };
+        }
+    }
+    std.mem.sort(PkgDir, pkg_names.items, {}, cmpPkgDirIno);
+    if (pkg_names.items.len > 0) {
+        try table.ensureTotalCapacity(arena, @intCast(pkg_names.items.len));
+    }
+    for (pkg_names.items) |pkg_dir| {
+        const pkg_name = pkg_dir.name;
+        const name_dir = fsx.openDir(root, pkg_name, false) catch |err| {
+            warn("cannot open SOFTWARE {s}/{s}: {t}", .{ software, pkg_name, err });
             continue;
         };
-        {
-            defer sys.close(name_dir);
-            var versions = fsx.DirIter.init(gpa, name_dir) catch |err| {
-                warn("cannot read SOFTWARE {s}/{s}: {t}", .{ software, name_entry.name, err });
-                continue;
-            };
-            defer versions.deinit(gpa);
-            while (versions.next() catch |err| {
-                warn("cannot read SOFTWARE {s}/{s}: {t}", .{ software, name_entry.name, err });
-                break;
-            }) |version_entry| {
-                if (version_entry.name.len == 0 or version_entry.name[0] == '.') continue;
-                if ((fsx.entryType(name_dir, version_entry) catch continue) != fsx.DT.DIR) continue;
-                const name = try arena.dupe(u8, name_entry.name);
-                const version = try arena.dupe(u8, version_entry.name);
-                const module = try arena.print("{s}/{s}", .{ name, version });
-                try table.put(arena, module, .{
-                    .module = module,
-                    .name = name,
-                    .version = version,
-                });
-            }
+        defer sys.close(name_dir);
+        var versions = fsx.DirIter.initBorrowed(name_dir, &dir_buf);
+        defer versions.deinit(gpa);
+        while (versions.next() catch |err| {
+            warn("cannot read SOFTWARE {s}/{s}: {t}", .{ software, pkg_name, err });
+            break;
+        }) |version_entry| {
+            if (version_entry.name.len == 0 or version_entry.name[0] == '.') continue;
+            if (!isDirEntry(name_dir, version_entry)) continue;
+            const name = try arena.dupe(u8, pkg_name);
+            const version = try arena.dupe(u8, version_entry.name);
+            const module = try arena.print("{s}/{s}", .{ name, version });
+            try table.put(arena, module, .{
+                .module = module,
+                .name = name,
+                .version = version,
+            });
         }
     }
     return table;
 }
 
-fn moduleFromSoftware(arena: Allocator, software: []const u8, path: []const u8) !?[]const u8 {
+fn moduleFromSoftware(software: []const u8, path: []const u8) ?[]const u8 {
     if (!used.underPrefix(software, path)) return null;
     const root = std.mem.trimEnd(u8, software, "/");
     var rel = path[root.len..];
@@ -111,16 +152,62 @@ fn moduleFromSoftware(arena: Allocator, software: []const u8, path: []const u8) 
     const rest = rel[first + 1 ..];
     const second = std.mem.indexOfScalar(u8, rest, '/') orelse rest.len;
     if (second == 0) return null;
-    return try arena.print("{s}/{s}", .{ rel[0..first], rest[0..second] });
+    return rel[0 .. first + 1 + second];
 }
 
-fn note(pkg: *Package, hit: used.Hit) void {
+fn note(arena: Allocator, pkg: *Package, hit: used.Hit) Allocator.Error!void {
     pkg.hits += 1;
     const epoch = hit.epoch orelse return;
     if (pkg.last_epoch) |last| if (epoch <= last) return;
     pkg.last_epoch = epoch;
-    pkg.last = hit.time;
+    if (hit.time.len > 0) {
+        pkg.last = try arena.dupe(u8, hit.time);
+    } else if (std.math.isFinite(epoch) and epoch >= 0) {
+        if (@floor(epoch) == epoch and epoch <= 9e15) {
+            pkg.last = try std.fmt.allocPrint(arena, "{d}", .{@as(u64, @intFromFloat(epoch))});
+        } else {
+            pkg.last = try std.fmt.allocPrint(arena, "{d}", .{epoch});
+        }
+    } else {
+        pkg.last = "";
+    }
 }
+
+const ApplyCtx = struct {
+    arena: Allocator,
+    table: *Table,
+    software: []const u8,
+    software_real: []const u8,
+    modules: []const u8,
+    modules_real: []const u8,
+    since: ?f64,
+
+    fn onHit(self: ApplyCtx, hit: used.Hit) Allocator.Error!void {
+        if (self.since) |minimum| {
+            const epoch = hit.epoch orelse return;
+            if (epoch < minimum) return;
+        }
+        if (hit.kind == .@"module-load") {
+            if (!used.underPrefix(self.modules, hit.path) and
+                !used.underPrefix(self.modules_real, hit.path)) return;
+            const module = hit.module orelse return;
+            const pkg = self.table.getPtr(module) orelse return;
+            try note(self.arena, pkg, hit);
+            return;
+        }
+        if (moduleFromSoftware(self.software, hit.path)) |module| {
+            if (self.table.getPtr(module)) |pkg| {
+                try note(self.arena, pkg, hit);
+                return;
+            }
+        }
+        if (!std.mem.eql(u8, self.software, self.software_real)) {
+            if (moduleFromSoftware(self.software_real, hit.path)) |module| {
+                if (self.table.getPtr(module)) |pkg| try note(self.arena, pkg, hit);
+            }
+        }
+    }
+};
 
 fn applyHits(
     arena: Allocator,
@@ -132,31 +219,16 @@ fn applyHits(
     since: ?f64,
     hits: []const used.Hit,
 ) !void {
-    for (hits) |hit| {
-        if (since) |minimum| {
-            const epoch = hit.epoch orelse continue;
-            if (epoch < minimum) continue;
-        }
-        if (hit.kind == .@"module-load") {
-            if (!used.underPrefix(modules, hit.path) and
-                !used.underPrefix(modules_real, hit.path)) continue;
-            const module = hit.module orelse continue;
-            const pkg = table.getPtr(module) orelse continue;
-            note(pkg, hit);
-            continue;
-        }
-        if (try moduleFromSoftware(arena, software, hit.path)) |module| {
-            if (table.getPtr(module)) |pkg| {
-                note(pkg, hit);
-                continue;
-            }
-        }
-        if (!std.mem.eql(u8, software, software_real)) {
-            if (try moduleFromSoftware(arena, software_real, hit.path)) |module| {
-                if (table.getPtr(module)) |pkg| note(pkg, hit);
-            }
-        }
-    }
+    const ctx: ApplyCtx = .{
+        .arena = arena,
+        .table = table,
+        .software = software,
+        .software_real = software_real,
+        .modules = modules,
+        .modules_real = modules_real,
+        .since = since,
+    };
+    for (hits) |hit| try ctx.onHit(hit);
 }
 
 const Row = struct {
@@ -188,15 +260,26 @@ fn rows(gpa: Allocator, table: *Table, selection: Selection) ![]Row {
 fn formatText(gpa: Allocator, selected_rows: []const Row, selection: Selection) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
+    try out.ensureTotalCapacity(gpa, selected_rows.len * 48);
+    var num_buf: [32]u8 = undefined;
     for (selected_rows) |row| {
         const pkg = row.package;
-        const module = utf8_text.text(pkg.module);
         if (selection != .all) {
-            try out.print(gpa, "{f}\n", .{module});
+            try utf8_text.appendUtf8(gpa, &out, pkg.module);
+            try out.append(gpa, '\n');
         } else if (pkg.hits == 0) {
-            try out.print(gpa, "unused {f}\n", .{module});
+            try out.appendSlice(gpa, "unused ");
+            try utf8_text.appendUtf8(gpa, &out, pkg.module);
+            try out.append(gpa, '\n');
         } else {
-            try out.print(gpa, "active {f} hits={d} last={f}\n", .{ module, pkg.hits, utf8_text.text(pkg.last) });
+            try out.appendSlice(gpa, "active ");
+            try utf8_text.appendUtf8(gpa, &out, pkg.module);
+            try out.appendSlice(gpa, " hits=");
+            const hits_str = std.fmt.bufPrint(&num_buf, "{d}", .{pkg.hits}) catch unreachable;
+            try out.appendSlice(gpa, hits_str);
+            try out.appendSlice(gpa, " last=");
+            try utf8_text.appendUtf8(gpa, &out, pkg.last);
+            try out.append(gpa, '\n');
         }
     }
     return try out.toOwnedSlice(gpa);
@@ -321,26 +404,25 @@ pub fn cmdUsage(gpa: Allocator, args: []const []const u8) u8 {
     var table = inventory(gpa, arena, software) catch die("out of memory", .{});
     defer table.deinit(arena);
 
+    const apply_ctx: ApplyCtx = .{
+        .arena = arena,
+        .table = &table,
+        .software = software,
+        .software_real = software_real,
+        .modules = modules,
+        .modules_real = modules_real,
+        .since = since,
+    };
     for (files) |path| {
         const text = readLog(gpa, path) orelse return 2;
         defer gpa.free(text);
-        const hits = used.parseHits(arena, text) catch |err| switch (err) {
+        used.visitHits(gpa, text, apply_ctx, ApplyCtx.onHit) catch |err| switch (err) {
             error.BadJson => {
                 warn("usage: {s} is not XALT run JSON or Lmod usage log", .{path});
                 return 2;
             },
             error.OutOfMemory => die("out of memory", .{}),
         };
-        applyHits(
-            arena,
-            &table,
-            software,
-            software_real,
-            modules,
-            modules_real,
-            since,
-            hits,
-        ) catch die("out of memory", .{});
     }
 
     const selected_rows = rows(arena, &table, selection) catch die("out of memory", .{});
@@ -353,22 +435,17 @@ pub fn cmdUsage(gpa: Allocator, args: []const []const u8) u8 {
 }
 
 test "software paths name their installed module" {
-    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
     try std.testing.expectEqualStrings(
         "GROMACS/2026.1-foss-2026a",
-        (try moduleFromSoftware(
-            arena,
+        moduleFromSoftware(
             "/opt/software",
             "/opt/software/GROMACS/2026.1-foss-2026a/bin/gmx",
-        )).?,
+        ).?,
     );
-    try std.testing.expect((try moduleFromSoftware(
-        arena,
+    try std.testing.expect(moduleFromSoftware(
         "/opt/software",
         "/opt/software-other/GROMACS/1/bin/gmx",
-    )) == null);
+    ) == null);
 }
 
 test "a modules directory with a bad byte matches the Lmod records under it" {
@@ -385,14 +462,10 @@ test "a modules directory with a bad byte matches the Lmod records under it" {
 }
 
 test "installed names that differ only in a bad byte stay two entries, replaced where printed" {
-    const linux = std.os.linux;
     const gpa = std.testing.allocator;
-    var cwd_buf: [sys.path_max]u8 = undefined;
-    const here = try fsx.realpath(fsx.cwd, ".", &cwd_buf);
-    const base = try std.fmt.allocPrint(gpa, "{s}/.zig-cache/usage-badname-{d}", .{ here, linux.getpid() });
+    const base = try @import("test_tmpdir.zig").testDir(gpa, "usage-badname");
     defer gpa.free(base);
     defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
-    try common.atomic.makedirs(base);
 
     const software = try std.fmt.allocPrint(gpa, "{s}/software", .{base});
     defer gpa.free(software);
