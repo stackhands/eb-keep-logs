@@ -19,6 +19,7 @@ LOGS = ROOT / "tests" / "fixtures" / "build-logs"
 # Copies of one test record, so parsing is the timed work.
 LOAD_COPIES = 4000
 RUN_COPIES = 2000
+USED_COPIES = 2000
 PENDING_COPIES = 2000
 # Extra Name/Version directories in the layout tests/test_usage.sh builds.
 USAGE_EXTRA = 200
@@ -102,6 +103,10 @@ class KeepLogs:
         self.pending = root / "dry.txt"
         self.pending.write_text(PENDING_LOG * PENDING_COPIES)
         self.software, self.modules, self.xalt, self.lmod = _usage_tree(root)
+        self.used_xalt = root / "used-xalt.json"
+        self.used_xalt.write_text(self.xalt.read_text() * USED_COPIES)
+        self.used_lmod = root / "used-lmod.log"
+        self.used_lmod.write_text(self.lmod.read_text() * USED_COPIES)
 
     def teardown(self):
         shutil.rmtree(self._tmp, ignore_errors=True)
@@ -130,6 +135,17 @@ class KeepLogs:
                 "100",
                 str(self.xalt),
                 str(self.lmod),
+            ]
+        )
+
+    def time_used_prefix(self):
+        run(
+            [
+                "used",
+                "--prefix",
+                str(self.software),
+                str(self.used_xalt),
+                str(self.used_lmod),
             ]
         )
 
