@@ -1,1 +1,0 @@
-Avoid redundant `statx` metadata round-trips on GPFS/Lustre/NFS/FUSE during log discovery, preview walks, and licensed-list scans by using `getdents64` `d_type` fast paths, checking filenames before statting entries in `followLists`, and falling back to `AT_STATX_DONT_SYNC` (`fsx.statAtCached`).

@@ -2,6 +2,20 @@
 
 <!-- towncrier release notes start -->
 
+## 0.7.0 (2026-12-16)
+
+### Features
+
+- Avoid redundant `statx` metadata round-trips on GPFS/Lustre/NFS/FUSE during log discovery, preview walks, and licensed-list scans by using `getdents64` `d_type` fast paths, checking filenames before statting entries in `followLists`, and falling back to `AT_STATX_DONT_SYNC` (`fsx.statAtCached`). ([#dtype-and-dont-sync](https://github.com/stackhands/eb-keep-logs/pull/dtype-and-dont-sync))
+- XALT run and usage scans read only the fields they print, and log-directory walks reuse one buffer with fewer metadata calls.
+
+### Miscellaneous
+
+- A pull request whose documentation build succeeds gets a comment with a download link for the built site.
+- Pull requests build the base and the head, time `why`, `history`, `loads`, `runs`, `usage` and `pending` with airspeed velocity, and post the comparison.
+- Pull requests fail when a blob is 500K or larger, and the job names the commit that added it.
+
+
 ## 0.6.0 (2026-12-13)
 
 ### Fixes
