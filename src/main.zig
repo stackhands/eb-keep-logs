@@ -29,6 +29,38 @@ const cli_parse = @import("cli_parse.zig");
 
 const Allocator = std.mem.Allocator;
 const tool = "eb-keep-logs";
+const dir_buf_len: usize = 64 * 1024;
+/// `statx` flags for a no-follow, cached metadata lookup.
+const stat_nofollow_cached: u32 = linux.AT.SYMLINK_NOFOLLOW | linux.AT.NO_AUTOMOUNT | linux.AT.STATX_DONT_SYNC;
+
+const DirEnt = struct {
+    name: []const u8,
+    ino: u64,
+};
+
+fn lessIno(_: void, a: DirEnt, b: DirEnt) bool {
+    return a.ino < b.ino;
+}
+
+/// `d_type` when the filesystem set it. `DT.UNKNOWN` falls back to a
+/// metadata-only `statx` that does not sync size or atime.
+fn cachedKind(dir: fsx.fd_t, e: fsx.Entry) fsx.Error!u8 {
+    if (e.type != fsx.DT.UNKNOWN) return e.type;
+    const st = try fsx.statAtFlags(dir, e.name, stat_nofollow_cached, fsx.meta_statx_mask);
+    return switch (st.mode & fsx.S.IFMT) {
+        fsx.S.IFDIR => fsx.DT.DIR,
+        fsx.S.IFREG => fsx.DT.REG,
+        fsx.S.IFLNK => fsx.DT.LNK,
+        else => fsx.DT.UNKNOWN,
+    };
+}
+
+fn hasGz(gz: []const []const u8, name: []const u8) bool {
+    for (gz) |g| {
+        if (g.len == name.len + 3 and std.mem.startsWith(u8, g, name) and std.mem.endsWith(u8, g, ".gz")) return true;
+    }
+    return false;
+}
 /// The version `--version` prints after the tool's name. `.version` in
 /// build.zig.zon names the same one, and a release changes both.
 pub const version = "0.6.0";
@@ -522,22 +554,38 @@ fn newestSessionLog(c: Ctx, dir: ?[]const u8) ?[]u8 {
     const t = dir orelse return null;
     const d = fsx.openDir(fsx.cwd, t, true) catch return null;
     defer sys.close(d);
-    var it = fsx.DirIter.init(c.gpa, d) catch return null;
-    defer it.deinit(c.gpa);
+    var dir_buf: [dir_buf_len]u8 align(8) = undefined;
+    var cands: std.ArrayList(DirEnt) = .empty;
+    defer {
+        for (cands.items) |item| c.gpa.free(item.name);
+        cands.deinit(c.gpa);
+    }
+    {
+        var it = fsx.DirIter.initBorrowed(d, &dir_buf);
+        defer it.deinit(c.gpa);
+        while (it.next() catch null) |e| {
+            if (e.type != fsx.DT.UNKNOWN and e.type != fsx.DT.REG) continue;
+            if (!std.mem.startsWith(u8, e.name, "easybuild-") or !std.mem.endsWith(u8, e.name, ".log")) continue;
+            const copy = c.gpa.dupe(u8, e.name) catch continue;
+            cands.append(c.gpa, .{ .name = copy, .ino = e.ino }) catch {
+                c.gpa.free(copy);
+                continue;
+            };
+        }
+    }
+    std.mem.sort(DirEnt, cands.items, {}, lessIno);
     var best: ?[]u8 = null;
     var best_mtime: @FieldType(fsx.Stat, "mtime") = undefined;
-    while (it.next() catch null) |e| {
-        if (e.type != fsx.DT.UNKNOWN and e.type != fsx.DT.REG) continue;
-        if (!std.mem.startsWith(u8, e.name, "easybuild-") or !std.mem.endsWith(u8, e.name, ".log")) continue;
-        const st = fsx.statAtCached(d, e.name, false) catch continue;
+    for (cands.items) |item| {
+        const st = fsx.statAtFlags(d, item.name, stat_nofollow_cached, fsx.mtime_statx_mask) catch continue;
         if (!st.isReg()) continue;
         if (best) |b| {
             const m = st.mtime;
             const newer = m.sec > best_mtime.sec or (m.sec == best_mtime.sec and (m.nsec > best_mtime.nsec or
-                (m.nsec == best_mtime.nsec and std.mem.order(u8, e.name, std.fs.path.basename(b)) == .gt)));
+                (m.nsec == best_mtime.nsec and std.mem.order(u8, item.name, std.fs.path.basename(b)) == .gt)));
             if (!newer) continue;
         }
-        const path = c.gpa.print("{s}/{s}", .{ std.mem.trimEnd(u8, t, "/"), e.name }) catch continue;
+        const path = c.gpa.print("{s}/{s}", .{ std.mem.trimEnd(u8, t, "/"), item.name }) catch continue;
         if (best) |b| c.gpa.free(b);
         best = path;
         best_mtime = st.mtime;
@@ -572,11 +620,15 @@ fn listed(text: []const u8, path: []const u8) bool {
 fn listKept(c: Ctx, logdir: fsx.fd_t, kept: fsx.fd_t) void {
     var rb: [sys.path_max]u8 = undefined;
     const abs = fsx.realpathFd(kept, &rb) catch |err| return warn("cannot resolve a kept file: {t}", .{err});
-    if (fsx.openRegular(logdir, logs.licensed_list, false)) |f| {
-        defer sys.close(f.fd);
-        const text: ?[]u8 = fsx.readAll(c.gpa, f.fd, scan_limit) catch null;
-        defer if (text) |t| c.gpa.free(t);
-        if (text) |t| if (listed(t, abs)) return;
+    if (fsx.openReadOnlyNoAtime(logdir, logs.licensed_list, false)) |fd| {
+        defer sys.close(fd);
+        const st = fsx.fstat(fd) catch null;
+        if (if (st) |s| s.isReg() else false) {
+            const text: ?[]u8 = fsx.readAll(c.gpa, fd, scan_limit) catch null;
+            defer if (text) |t| c.gpa.free(t);
+            fsx.adviseDontNeed(fd);
+            if (text) |t| if (listed(t, abs)) return;
+        }
     } else |_| {}
     fsx.appendLine(c.gpa, logdir, logs.licensed_list, abs) catch |err|
         warn("cannot list {s} in {s}: {t}", .{ abs, logs.licensed_list, err });
@@ -710,7 +762,7 @@ fn closeFd(fd: fsx.fd_t, path: []const u8) void {
 fn closeBuildLogs(c: Ctx, logdir: fsx.fd_t, logdir_s: []const u8, name: []const u8, tmp_logdir: ?[]const u8) void {
     const stdout_name = c.gpa.print("{s}.stdout.log", .{name}) catch return;
     defer c.gpa.free(stdout_name);
-    if (fsx.openRegular(logdir, stdout_name, false)) |f| {
+    if (fsx.openRegularNoAtime(logdir, stdout_name, false)) |f| {
         defer sys.close(f.fd);
         const path = c.gpa.print("{s}/{s}", .{ logdir_s, stdout_name }) catch return;
         defer c.gpa.free(path);
@@ -725,15 +777,34 @@ fn closeBuildLogs(c: Ctx, logdir: fsx.fd_t, logdir_s: []const u8, name: []const 
     const r = fsx.realpathFd(d, &tb) catch return;
     if (!below(r, l)) return;
     closeFd(d, t);
-    var it = fsx.DirIter.init(c.gpa, d) catch return;
-    defer it.deinit(c.gpa);
-    while (it.next() catch return) |e| {
-        if ((fsx.entryType(d, e) catch continue) != fsx.DT.REG) continue;
-        const f = fsx.openRegular(d, e.name, false) catch continue;
-        defer sys.close(f.fd);
-        const path = c.gpa.print("{s}/{s}", .{ std.mem.trimEnd(u8, t, "/"), e.name }) catch return;
+    var dir_buf: [dir_buf_len]u8 align(8) = undefined;
+    var files: std.ArrayList(DirEnt) = .empty;
+    defer {
+        for (files.items) |item| c.gpa.free(item.name);
+        files.deinit(c.gpa);
+    }
+    {
+        var it = fsx.DirIter.initBorrowed(d, &dir_buf);
+        defer it.deinit(c.gpa);
+        while (it.next() catch return) |e| {
+            const kind = cachedKind(d, e) catch continue;
+            if (kind != fsx.DT.REG) continue;
+            const copy = c.gpa.dupe(u8, e.name) catch return;
+            files.append(c.gpa, .{ .name = copy, .ino = e.ino }) catch {
+                c.gpa.free(copy);
+                return;
+            };
+        }
+    }
+    std.mem.sort(DirEnt, files.items, {}, lessIno);
+    for (files.items) |item| {
+        const fd = fsx.openReadOnlyNoAtime(d, item.name, false) catch continue;
+        defer sys.close(fd);
+        const st = fsx.fstat(fd) catch continue;
+        if (!st.isReg()) continue;
+        const path = c.gpa.print("{s}/{s}", .{ std.mem.trimEnd(u8, t, "/"), item.name }) catch return;
         defer c.gpa.free(path);
-        closeFd(f.fd, path);
+        closeFd(fd, path);
     }
 }
 
@@ -1085,13 +1156,16 @@ fn cmdFailed(c: Ctx, args: []const [:0]const u8) u8 {
     // The path `eb --last-log` gives is opened as eb names it. The newest
     // log found in TMP_LOGDIR was a regular file when it was listed, and is
     // not opened through a symbolic link put at its name since.
-    const src = if (src_path) |p| fsx.openRegular(fsx.cwd, p, fallback == null) catch null else null;
+    const src = if (src_path) |p| fsx.openRegularNoAtime(fsx.cwd, p, fallback == null) catch null else null;
     if (src == null) {
         cli.out("No EasyBuild log to keep for {s}.\n", .{name});
         emitFailedSyslog(c, syslog_target, status, name, logdir_s, false, 0, false, "no-log");
         return 0;
     }
-    defer sys.close(src.?.fd);
+    defer {
+        fsx.adviseDontNeed(src.?.fd);
+        sys.close(src.?.fd);
+    }
 
     const src_text: ?[]u8 = fsx.readAll(c.gpa, src.?.fd, scan_limit) catch |err| blk: {
         warn("cannot scan {s}: {t}", .{ src_path.?, err });
@@ -1177,7 +1251,7 @@ fn openTestlog(dir: []const u8) sys.Error!Testlog {
     defer sys.close(build);
     const meson_logs = try fsx.openDir(build, "meson-logs", false);
     defer sys.close(meson_logs);
-    const f = try fsx.openRegular(meson_logs, "testlog.txt", false);
+    const f = try fsx.openRegularNoAtime(meson_logs, "testlog.txt", false);
     return .{ .fd = f.fd, .stat = f.stat };
 }
 
@@ -1198,7 +1272,7 @@ fn keepCommandOutput(c: Ctx, logdir: fsx.fd_t, logdir_s: []const u8, name: []con
     defer if (stdout_text) |t| c.gpa.free(t);
     const stdout_name = c.gpa.print("{s}.stdout.log", .{name}) catch return kept;
     defer c.gpa.free(stdout_name);
-    if (fsx.openRegular(logdir, stdout_name, true)) |f| {
+    if (fsx.openRegularNoAtime(logdir, stdout_name, true)) |f| {
         defer sys.close(f.fd);
         stdout_text = fsx.readAll(c.gpa, f.fd, scan_limit) catch |err| blk: {
             warn("cannot scan {s}/{s}: {t}", .{ logdir_s, stdout_name, err });
@@ -1227,7 +1301,7 @@ fn keepCommandOutput(c: Ctx, logdir: fsx.fd_t, logdir_s: []const u8, name: []con
     for ([_][]const u8{ "out", "err" }) |stream| {
         const path = c.gpa.print("{s}/{s}.txt", .{ root, stream }) catch return kept;
         defer c.gpa.free(path);
-        const f = fsx.openRegular(fsx.cwd, path, false) catch continue;
+        const f = fsx.openRegularNoAtime(fsx.cwd, path, false) catch continue;
         defer sys.close(f.fd);
         var rb: [sys.path_max]u8 = undefined;
         const resolved = fsx.realpathFd(f.fd, &rb) catch continue;
@@ -1407,6 +1481,7 @@ const WalkDir = struct {
 /// each directory is listed once and opened at most twice, so the walk's
 /// cost grows with the size of the tree, not with its depth times its size.
 fn walkTree(gpa: Allocator, arena: Allocator, root: fsx.fd_t, visitor: anytype) void {
+    var dir_buf: [dir_buf_len]u8 align(8) = undefined;
     var rb: [sys.path_max]u8 = undefined;
     const top = fsx.realpathFd(root, &rb) catch |err| return warn("cannot resolve a run directory: {t}", .{err});
     var path: std.ArrayList(u8) = .empty;
@@ -1418,7 +1493,7 @@ fn walkTree(gpa: Allocator, arena: Allocator, root: fsx.fd_t, visitor: anytype) 
         if (stack.items.len > 1) for (stack.items[1..]) |d| if (d.fd != -1) sys.close(d.fd);
         stack.deinit(gpa);
     }
-    const subdirs = listDir(gpa, arena, root, path.items, visitor) orelse return;
+    const subdirs = listDir(gpa, arena, root, path.items, &dir_buf, visitor) orelse return;
     stack.append(gpa, .{ .fd = root, .dev = 0, .ino = 0, .path_len = path.items.len, .subdirs = subdirs }) catch return;
     while (stack.items.len > 0) {
         const at = &stack.items[stack.items.len - 1];
@@ -1438,7 +1513,7 @@ fn walkTree(gpa: Allocator, arena: Allocator, root: fsx.fd_t, visitor: anytype) 
                 path.shrinkRetainingCapacity(at.path_len);
                 continue;
             };
-            const inner = listDir(gpa, arena, fd, path.items, visitor) orelse {
+            const inner = listDir(gpa, arena, fd, path.items, &dir_buf, visitor) orelse {
                 sys.close(fd);
                 return;
             };
@@ -1467,25 +1542,33 @@ fn walkTree(gpa: Allocator, arena: Allocator, root: fsx.fd_t, visitor: anytype) 
 /// `visitor` and return its subdirectories. A read that fails partway is
 /// warned, and what it read before that still counts. Null when memory
 /// runs out.
-fn listDir(gpa: Allocator, arena: Allocator, fd: fsx.fd_t, here: []const u8, visitor: anytype) ?[]const []const u8 {
-    var files: std.ArrayList([]const u8) = .empty;
+fn listDir(gpa: Allocator, arena: Allocator, fd: fsx.fd_t, here: []const u8, dir_buf: []align(8) u8, visitor: anytype) ?[]const []const u8 {
+    var files: std.ArrayList(DirEnt) = .empty;
     var subdirs: std.ArrayList([]const u8) = .empty;
+    var gz: std.ArrayList([]const u8) = .empty;
     {
-        var it = fsx.DirIter.init(gpa, fd) catch return null;
+        var it = fsx.DirIter.initBorrowed(fd, dir_buf);
         defer it.deinit(gpa);
         while (it.next() catch |err| blk: {
             warn("cannot read {s}: {t}", .{ here, err });
             break :blk null;
         }) |e| {
-            const t = fsx.entryType(fd, e) catch continue;
+            // Any name ending in `.gz` is enough to skip compressing its
+            // plain sibling. The type does not matter: a directory or a
+            // link of that name still occupies it.
+            if (std.mem.endsWith(u8, e.name, ".gz")) {
+                gz.append(arena, arena.dupe(u8, e.name) catch return null) catch return null;
+            }
+            const t = cachedKind(fd, e) catch continue;
             if (t == fsx.DT.DIR) {
                 subdirs.append(arena, arena.dupe(u8, e.name) catch return null) catch return null;
             } else if (t == fsx.DT.REG and (std.mem.endsWith(u8, e.name, ".log") or std.mem.endsWith(u8, e.name, ".txt"))) {
-                files.append(arena, arena.dupe(u8, e.name) catch return null) catch return null;
+                const name = arena.dupe(u8, e.name) catch return null;
+                files.append(arena, .{ .name = name, .ino = e.ino }) catch return null;
             }
         }
     }
-    visitor.visit(fd, here, files.items);
+    visitor.visit(fd, here, files.items, gz.items);
     return subdirs.items;
 }
 
@@ -1545,8 +1628,9 @@ fn compressTree(c: Ctx, arena: Allocator, dir: fsx.fd_t, count: *usize) void {
         root: fsx.fd_t,
         lists: []const []const u8,
 
-        fn visit(v: @This(), fd: fsx.fd_t, here: []const u8, files: []const []const u8) void {
-            for (files) |n| {
+        fn visit(v: @This(), fd: fsx.fd_t, here: []const u8, files: []const DirEnt, _: []const []const u8) void {
+            for (files) |f| {
+                const n = f.name;
                 testKillAt(v.c, "mid-copy");
                 var step: logs.GzipStep = undefined;
                 logs.gzipInPlaceAtStep(v.c.gpa, v.c.io, fd, n, &step) catch |err| switch (step) {
@@ -1592,8 +1676,8 @@ fn collectListDirs(c: Ctx, arena: Allocator, root: fsx.fd_t, out: *std.ArrayList
         top: []const u8,
         out: *std.ArrayList([]const u8),
 
-        fn visit(v: @This(), fd: fsx.fd_t, here: []const u8, _: []const []const u8) void {
-            const st = fsx.statAt(fd, logs.licensed_list, false) catch return;
+        fn visit(v: @This(), fd: fsx.fd_t, here: []const u8, _: []const DirEnt, _: []const []const u8) void {
+            const st = fsx.statAtFlags(fd, logs.licensed_list, stat_nofollow_cached, fsx.meta_statx_mask) catch return;
             if (!st.isReg()) return;
             if (!std.mem.startsWith(u8, here, v.top)) return;
             const rel = if (here.len == v.top.len)
@@ -1632,15 +1716,20 @@ fn previewTree(c: Ctx, arena: Allocator, dir: fsx.fd_t, paths: *std.ArrayList([]
         arena: Allocator,
         paths: *std.ArrayList([]const u8),
 
-        fn visit(v: @This(), fd: fsx.fd_t, here: []const u8, files: []const []const u8) void {
-            for (files) |n| {
-                const st = fsx.statAtCached(fd, n, false) catch continue;
-                if (!st.isReg() or st.nlink > 1) continue;
-                const gz = v.arena.print("{s}.gz", .{n}) catch return;
-                if (fsx.statAtCached(fd, gz, false)) |_| continue else |err| switch (err) {
-                    error.NotFound => {},
-                    else => continue,
+        fn visit(v: @This(), fd: fsx.fd_t, here: []const u8, files: []const DirEnt, gz: []const []const u8) void {
+            const order = v.arena.alloc(usize, files.len) catch return;
+            for (order, 0..) |*slot, i| slot.* = i;
+            std.mem.sort(usize, order, files, struct {
+                fn less(items: []const DirEnt, a: usize, b: usize) bool {
+                    if (items[a].ino == items[b].ino) return a < b;
+                    return items[a].ino < items[b].ino;
                 }
+            }.less);
+            for (order) |i| {
+                const n = files[i].name;
+                if (hasGz(gz, n)) continue;
+                const st = fsx.statAtFlags(fd, n, stat_nofollow_cached, fsx.meta_statx_mask) catch continue;
+                if (!st.isReg() or st.nlink > 1) continue;
                 const path = v.arena.print("{s}/{s}", .{ here, n }) catch return;
                 v.paths.append(v.arena, path) catch return;
             }
@@ -1655,27 +1744,30 @@ fn previewTree(c: Ctx, arena: Allocator, dir: fsx.fd_t, paths: *std.ArrayList([]
 /// its directory synced, as copyDurable does, so a reader or a crash
 /// finds one list or the other.
 fn followLists(c: Ctx, dir: fsx.fd_t, renames: *const Renames) void {
-    var it = fsx.DirIter.init(c.gpa, dir) catch return;
+    var dir_buf: [dir_buf_len]u8 align(8) = undefined;
+    var it = fsx.DirIter.initBorrowed(dir, &dir_buf);
     defer it.deinit(c.gpa);
     while (it.next() catch return) |e| {
         if (!std.mem.eql(u8, e.name, logs.licensed_list)) continue;
-        const t = fsx.entryType(dir, e) catch continue;
-        if (t == fsx.DT.REG) {
-            const f = fsx.openRegular(dir, e.name, false) catch continue;
-            defer sys.close(f.fd);
-            const text = fsx.readAll(c.gpa, f.fd, 64 << 20) catch |err| {
-                warn("cannot read a {s}: {t}", .{ logs.licensed_list, err });
-                continue;
-            };
-            defer c.gpa.free(text);
-            const new = (logs.renameInList(c.gpa, text, renames) catch continue) orelse continue;
-            defer c.gpa.free(new);
-            fsx.replaceContents(c.gpa, dir, e.name, new) catch |err| {
-                warn("cannot update a {s}: {t}", .{ logs.licensed_list, err });
-                continue;
-            };
-            sys.fsync(dir) catch warn("cannot sync a {s}: {s}", .{ logs.licensed_list, errnoName(sys.last_errno) });
-        }
+        const t = cachedKind(dir, e) catch continue;
+        if (t != fsx.DT.REG) continue;
+        const fd = fsx.openReadOnlyNoAtime(dir, e.name, false) catch continue;
+        defer sys.close(fd);
+        const st = fsx.fstat(fd) catch continue;
+        if (!st.isReg()) continue;
+        const text = fsx.readAll(c.gpa, fd, 64 << 20) catch |err| {
+            warn("cannot read a {s}: {t}", .{ logs.licensed_list, err });
+            continue;
+        };
+        defer c.gpa.free(text);
+        fsx.adviseDontNeed(fd);
+        const new = (logs.renameInList(c.gpa, text, renames) catch continue) orelse continue;
+        defer c.gpa.free(new);
+        fsx.replaceContents(c.gpa, dir, e.name, new) catch |err| {
+            warn("cannot update a {s}: {t}", .{ logs.licensed_list, err });
+            continue;
+        };
+        sys.fsync(dir) catch warn("cannot sync a {s}: {s}", .{ logs.licensed_list, errnoName(sys.last_errno) });
     }
 }
 
@@ -1724,18 +1816,48 @@ fn writtenRuns(gpa: Allocator, arena: Allocator, procfs: []const u8, root: fsx.f
     const here = arena.dupe(u8, if (std.mem.eql(u8, real, "/")) "" else real) catch return &.{};
     const pd = fsx.openDir(fsx.cwd, procfs, false) catch return &.{};
     defer sys.close(pd);
-    var it = fsx.DirIter.init(gpa, pd) catch return &.{};
-    defer it.deinit(gpa);
-    while (it.next() catch null) |p| {
-        if (!allDigits(p.name)) continue;
+    var dir_buf: [dir_buf_len]u8 align(8) = undefined;
+    var pids: std.ArrayList([]u8) = .empty;
+    defer {
+        for (pids.items) |p| gpa.free(p);
+        pids.deinit(gpa);
+    }
+    {
+        var it = fsx.DirIter.initBorrowed(pd, &dir_buf);
+        defer it.deinit(gpa);
+        while (it.next() catch null) |p| {
+            if (!allDigits(p.name)) continue;
+            const copy = gpa.dupe(u8, p.name) catch return names.items;
+            pids.append(gpa, copy) catch {
+                gpa.free(copy);
+                return names.items;
+            };
+        }
+    }
+    for (pids.items) |pid| {
         var fb: [32]u8 = undefined;
-        const fd_dir = std.fmt.bufPrint(&fb, "{s}/fd", .{p.name}) catch continue;
+        const fd_dir = std.fmt.bufPrint(&fb, "{s}/fd", .{pid}) catch continue;
         const fds = fsx.openDir(pd, fd_dir, false) catch continue;
         defer sys.close(fds);
-        var fit = fsx.DirIter.init(gpa, fds) catch continue;
-        defer fit.deinit(gpa);
-        while (fit.next() catch null) |f| {
-            const st = fsx.statAt(fds, f.name, false) catch continue;
+        var ents: std.ArrayList(DirEnt) = .empty;
+        defer {
+            for (ents.items) |item| gpa.free(item.name);
+            ents.deinit(gpa);
+        }
+        {
+            var fit = fsx.DirIter.initBorrowed(fds, &dir_buf);
+            defer fit.deinit(gpa);
+            while (fit.next() catch null) |f| {
+                const copy = gpa.dupe(u8, f.name) catch continue;
+                ents.append(gpa, .{ .name = copy, .ino = f.ino }) catch {
+                    gpa.free(copy);
+                    continue;
+                };
+            }
+        }
+        std.mem.sort(DirEnt, ents.items, {}, lessIno);
+        for (ents.items) |f| {
+            const st = fsx.statAtFlags(fds, f.name, stat_nofollow_cached, fsx.meta_statx_mask) catch continue;
             if (st.mode & 0o200 == 0) continue;
             addRunOf(arena, &names, here, readLinkAt(fds, f.name, &rb) catch continue);
         }
@@ -1756,6 +1878,7 @@ fn readLinkAt(dir: fsx.fd_t, name: []const u8, out: *[sys.path_max]u8) sys.Error
 /// writable parent, not read permission on the directory. A directory that
 /// still holds entries is left, and this returns `error.AccessDenied`.
 fn deleteRun(gpa: Allocator, parent: fsx.fd_t, name: []const u8) (fsx.Error || Allocator.Error)!void {
+    var dir_buf: [dir_buf_len]u8 align(8) = undefined;
     while (true) {
         if (fsx.deleteTree(gpa, parent, name)) {
             return;
@@ -1768,7 +1891,7 @@ fn deleteRun(gpa: Allocator, parent: fsx.fd_t, name: []const u8) (fsx.Error || A
         } else |_| {}
         const fd = fsx.openDir(parent, name, false) catch return error.AccessDenied;
         defer sys.close(fd);
-        if (!try removeUnreadableEmpty(gpa, fd)) return error.AccessDenied;
+        if (!try removeUnreadableEmpty(gpa, fd, &dir_buf)) return error.AccessDenied;
     }
 }
 
@@ -1776,22 +1899,33 @@ fn deleteRun(gpa: Allocator, parent: fsx.fd_t, name: []const u8) (fsx.Error || A
 /// ones nested the same way under directories that can. A symbolic link is
 /// not a directory and is left for `fsx.deleteTree`. Returns whether any
 /// directory was removed.
-fn removeUnreadableEmpty(gpa: Allocator, dir: fsx.fd_t) (fsx.Error || Allocator.Error)!bool {
+fn removeUnreadableEmpty(gpa: Allocator, dir: fsx.fd_t, dir_buf: []align(8) u8) (fsx.Error || Allocator.Error)!bool {
+    var names: std.ArrayList([]u8) = .empty;
+    defer {
+        for (names.items) |n| gpa.free(n);
+        names.deinit(gpa);
+    }
+    {
+        var it = fsx.DirIter.initBorrowed(dir, dir_buf);
+        defer it.deinit(gpa);
+        while (try it.next()) |e| {
+            const kind = cachedKind(dir, e) catch |err| switch (err) {
+                error.NotFound => continue,
+                else => return err,
+            };
+            if (kind != fsx.DT.DIR) continue;
+            const copy = try gpa.dupe(u8, e.name);
+            try names.append(gpa, copy);
+        }
+    }
     var removed = false;
-    var it = try fsx.DirIter.init(gpa, dir);
-    defer it.deinit(gpa);
-    while (try it.next()) |e| {
-        const kind = fsx.entryType(dir, e) catch |err| switch (err) {
-            error.NotFound => continue,
-            else => return err,
-        };
-        if (kind != fsx.DT.DIR) continue;
-        if (fsx.openDir(dir, e.name, false)) |child| {
+    for (names.items) |name| {
+        if (fsx.openDir(dir, name, false)) |child| {
             defer sys.close(child);
-            if (try removeUnreadableEmpty(gpa, child)) removed = true;
+            if (try removeUnreadableEmpty(gpa, child, dir_buf)) removed = true;
         } else |err| switch (err) {
             error.AccessDenied => {
-                if (sys.unlinkat(dir, e.name, linux.AT.REMOVEDIR)) |_| {
+                if (sys.unlinkat(dir, name, linux.AT.REMOVEDIR)) |_| {
                     removed = true;
                 } else |_| {}
             },
@@ -1880,11 +2014,12 @@ fn cmdRotate(c: Ctx, args: []const [:0]const u8) u8 {
     const arena = arena_state.allocator();
     var runs: std.ArrayList([]const u8) = .empty;
     {
-        var it = fsx.DirIter.init(c.gpa, root) catch die("cannot read ROOT {s}", .{root_p});
+        var dir_buf: [dir_buf_len]u8 align(8) = undefined;
+        var it = fsx.DirIter.initBorrowed(root, &dir_buf);
         defer it.deinit(c.gpa);
         while (it.next() catch |err| die("cannot read ROOT {s}: {t}", .{ root_p, err })) |e| {
             if (e.name[0] == '.') continue;
-            if ((fsx.entryType(root, e) catch continue) != fsx.DT.DIR) continue;
+            if ((cachedKind(root, e) catch continue) != fsx.DT.DIR) continue;
             runs.append(arena, arena.dupe(u8, e.name) catch continue) catch continue;
         }
     }
@@ -2555,7 +2690,8 @@ const walk_tests = struct {
                 return "c";
             }
             for ("pqr") |ch| sys.close(try makeDir(fd, &.{ch}));
-            var it = try fsx.DirIter.init(std.testing.allocator, fd);
+            var dir_buf: [dir_buf_len]u8 align(8) = undefined;
+            var it = fsx.DirIter.initBorrowed(fd, &dir_buf);
             defer it.deinit(std.testing.allocator);
             var k: usize = 0;
             while (try it.next()) |e| : (k += 1) f.listed[k] = .{e.name[0]};
@@ -2828,13 +2964,8 @@ test "rotate rewrites a .licensed-logs that names a log under another directory"
 
 test "a failed copy does not replace a log already kept" {
     const gpa = std.testing.allocator;
-    var cwd_buf: [sys.path_max]u8 = undefined;
-    const here = try fsx.realpath(fsx.cwd, ".", &cwd_buf);
-    const base = try std.fmt.allocPrint(gpa, "{s}/.zig-cache/eb-keep-logs-copy-{d}", .{ here, linux.getpid() });
+    const base = try testDir(gpa, "copy");
     defer gpa.free(base);
-    // The test runs where `zig build` was started, which has no .zig-cache
-    // when the cache is elsewhere, as with ZIG_LOCAL_CACHE_DIR.
-    try common.atomic.makedirs(base);
     defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
     const dir = try fsx.openDir(fsx.cwd, base, false);
     defer sys.close(dir);
@@ -2866,15 +2997,10 @@ test "a failed copy does not replace a log already kept" {
     try std.testing.expectEqual(@as(u32, 0o640), got.stat.perm());
 }
 
-/// A directory of the test's own under the .zig-cache where `zig build` was
-/// started, made when missing; the caller removes it and frees the path.
+/// A directory of the test's own. `ZIG_TEST_TMPDIR`, then `TMPDIR`, then
+/// `<cwd>/.zig-cache`. The caller removes it and frees the path.
 fn testDir(gpa: Allocator, name: []const u8) ![]u8 {
-    var cwd_buf: [sys.path_max]u8 = undefined;
-    const here = try fsx.realpath(fsx.cwd, ".", &cwd_buf);
-    const base = try std.fmt.allocPrint(gpa, "{s}/.zig-cache/eb-keep-logs-{s}-{d}", .{ here, name, linux.getpid() });
-    errdefer gpa.free(base);
-    try common.atomic.makedirs(base);
-    return base;
+    return @import("test_tmpdir.zig").testDir(gpa, name);
 }
 
 test "the rotate lock: one holder at a time" {
@@ -2936,11 +3062,11 @@ test "openTestlog: only a file inside the build directory" {
 }
 
 /// Whether a temporary file of `copyDurable` is left in `dir`.
-fn leftTemporary(gpa: Allocator, dir: fsx.fd_t) !bool {
+fn leftTemporary(dir: fsx.fd_t) !bool {
     const again = try fsx.openDir(dir, ".", false);
     defer sys.close(again);
-    var it = try fsx.DirIter.init(gpa, again);
-    defer it.deinit(gpa);
+    var dir_buf: [dir_buf_len]u8 align(8) = undefined;
+    var it = fsx.DirIter.initBorrowed(again, &dir_buf);
     while (try it.next()) |e| if (std.mem.endsWith(u8, e.name, ".tmp")) return true;
     return false;
 }
@@ -2977,7 +3103,7 @@ test "a kept copy is closed to others before it has its name" {
     const replaced = try copyDurable(dir, "old.log", opened.fd, opened.stat, null, keep_limit);
     sys.close(replaced);
     try std.testing.expectEqual(@as(u32, 0o660), (try fsx.statAt(dir, "old.log", false)).perm());
-    try std.testing.expect(!try leftTemporary(gpa, dir));
+    try std.testing.expect(!try leftTemporary(dir));
 }
 
 test "a source over the limit is not kept" {
@@ -3006,7 +3132,7 @@ test "a source over the limit is not kept" {
     rewind(opened.fd);
     try std.testing.expectError(error.TooLarge, copyDurable(dir, "new.log", opened.fd, small, null, 8));
     try std.testing.expectError(error.NotFound, fsx.statAt(dir, "new.log", false));
-    try std.testing.expect(!try leftTemporary(gpa, dir));
+    try std.testing.expect(!try leftTemporary(dir));
     const text = try readWhole(gpa, dir, "kept.log");
     defer gpa.free(text);
     try std.testing.expectEqualStrings("OLDDATA\n", text);

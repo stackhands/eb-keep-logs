@@ -441,11 +441,8 @@ fn onUsr1(_: linux.SIG) callconv(.c) void {}
 
 test "lock retries EINTR while waiting and reports non-contention flock errors" {
     const gpa = std.testing.allocator;
-    var cwd_buf: [sys.path_max]u8 = undefined;
-    const here = try fsx.realpath(fsx.cwd, ".", &cwd_buf);
-    const base = try std.fmt.allocPrint(gpa, "{s}/.zig-cache/eb-keep-logs-metrics-lock-{d}", .{ here, linux.getpid() });
+    const base = try @import("test_tmpdir.zig").testDir(gpa, "metrics-lock");
     defer gpa.free(base);
-    try common.atomic.makedirs(base);
     defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
 
     const dir = try fsx.openDir(fsx.cwd, base, false);
