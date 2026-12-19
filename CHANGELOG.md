@@ -2,6 +2,13 @@
 
 <!-- towncrier release notes start -->
 
+## 0.7.2 (2026-12-19)
+
+### Fixes
+
+- Harden JSON/UTF-8 scanning, lifecycle input validation and escaping, log rotation/retention paths, and benchmark workflows, and update the `zig-common` pin to `v0.22.3`. ([#security-hardening](https://github.com/stackhands/eb-keep-logs/pull/security-hardening))
+
+
 ## 0.7.1 (2026-12-17)
 
 ### Fixes
