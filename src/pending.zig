@@ -325,6 +325,15 @@ pub fn formatPending(gpa: Allocator, text: []const u8) (Allocator.Error || error
     return try out.toOwnedSlice(gpa);
 }
 
+/// A copy of `s` that does not alias `RecordIter.scratch`. `utf8` returns
+/// its input when the bytes are already acceptable, and the next record
+/// reuses that buffer.
+fn ownedUtf8(gpa: Allocator, s: []const u8) Allocator.Error![]const u8 {
+    const out = try utf8_text.utf8(gpa, s);
+    if (out.ptr == s.ptr) return gpa.dupe(u8, out);
+    return out;
+}
+
 fn collectPendingJsonEntries(gpa: Allocator, text: []const u8) (Allocator.Error || error{NotAReport})![]JsonEntry {
     var iter: RecordIter = .{ .text = text };
     defer iter.deinit(gpa);
@@ -344,7 +353,7 @@ fn collectPendingJsonEntries(gpa: Allocator, text: []const u8) (Allocator.Error 
         if (moduleLine(line)) |mark| {
             modules += 1;
             if (mark.build) {
-                try mod_entries.append(gpa, .{ .action = "build", .name = try utf8_text.utf8(gpa, mark.name) });
+                try mod_entries.append(gpa, .{ .action = "build", .name = try ownedUtf8(gpa, mark.name) });
             }
         } else if (modules == 0) {
             if (terseLine(line) != null) {
@@ -379,13 +388,13 @@ fn collectPendingJsonEntries(gpa: Allocator, text: []const u8) (Allocator.Error 
             .module => unreachable,
             .terse => if (terseLine(line)) |mark| {
                 if (!mark.build) continue;
-                try entries.append(gpa, .{ .action = "build", .name = try utf8_text.utf8(gpa, mark.name) });
+                try entries.append(gpa, .{ .action = "build", .name = try ownedUtf8(gpa, mark.name) });
             },
             .missing => if (missingLine(line)) |name| {
-                try entries.append(gpa, .{ .action = "missing", .name = try utf8_text.utf8(gpa, name) });
+                try entries.append(gpa, .{ .action = "missing", .name = try ownedUtf8(gpa, name) });
             },
             .bare => if (barePath(line)) |path| {
-                try entries.append(gpa, .{ .action = "missing", .name = try utf8_text.utf8(gpa, path) });
+                try entries.append(gpa, .{ .action = "missing", .name = try ownedUtf8(gpa, path) });
             },
         }
     }
@@ -480,6 +489,23 @@ test "a wrapped dry-run line still names the build" {
         "missing VeryLongModuleName/1.2.3-foss-2023a-Python-3.11.3\n",
         missing_got,
     );
+}
+
+test "wrapped dry-run names outlive the scratch buffer" {
+    const gpa = std.testing.allocator;
+    const text =
+        " * [ ] \n" ++
+        "/ec/a.eb (module: alpha/1.0)\n" ++
+        " * [ ] \n" ++
+        "/ec/b.eb (module: beta/2.0)\n";
+    const items = try collectPendingJsonEntries(gpa, text);
+    defer {
+        for (items) |item| gpa.free(item.name);
+        gpa.free(items);
+    }
+    try std.testing.expectEqual(@as(usize, 2), items.len);
+    try std.testing.expectEqualStrings("alpha/1.0", items[0].name);
+    try std.testing.expectEqualStrings("beta/2.0", items[1].name);
 }
 
 test "a module name with a bad byte is replaced, not leaked raw" {

@@ -19,9 +19,8 @@ pub const Ref = struct {
     }
 };
 
-/// Copy `s` onto `gpa`. An allocated ref is returned as-is.
+/// Copy `s` onto `gpa`. The result does not alias `s`; `s.deinit` stays valid.
 pub fn own(gpa: Allocator, s: Ref) Allocator.Error![]const u8 {
-    if (s.owned) return s.text;
     return gpa.dupe(u8, s.text);
 }
 
@@ -245,4 +244,14 @@ fn mapAlloc(err: std.json.Scanner.AllocError) Error {
         error.OutOfMemory => error.OutOfMemory,
         else => error.BadJson,
     };
+}
+
+test "own does not share an allocated ref" {
+    const gpa = std.testing.allocator;
+    var r: Ref = .{ .text = try gpa.dupe(u8, "a\"b"), .owned = true };
+    defer r.deinit(gpa);
+    const p = try own(gpa, r);
+    defer gpa.free(p);
+    try std.testing.expectEqualStrings("a\"b", p);
+    try std.testing.expect(p.ptr != r.text.ptr);
 }

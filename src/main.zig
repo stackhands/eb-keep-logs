@@ -984,6 +984,55 @@ fn runOption(args: []const [:0]const u8, at: *usize, comptime name: []const u8) 
     return args[at.*];
 }
 
+fn requireRegular(fd: fsx.fd_t) sys.Error!fsx.fd_t {
+    const st = fsx.fstat(fd) catch |err| {
+        sys.close(fd);
+        return err;
+    };
+    if (!st.isReg()) {
+        sys.close(fd);
+        return error.InvalidArgument;
+    }
+    return fd;
+}
+
+fn createExclusiveLog(path: []const u8) sys.Error!fsx.fd_t {
+    const fd = try sys.openat(fsx.cwd, path, .{
+        .ACCMODE = .WRONLY,
+        .CREAT = true,
+        .EXCL = true,
+        .NOFOLLOW = true,
+    }, 0o640);
+    return requireRegular(fd);
+}
+
+/// Open `path` for the command's stdout log. A missing name is created. A
+/// regular file is truncated. A FIFO is removed and replaced, so the open
+/// does not wait for a reader. A symbolic link is refused and left in place.
+fn openRunStdout(path: []const u8) sys.Error!fsx.fd_t {
+    const probe = sys.openat(fsx.cwd, path, .{ .PATH = true, .NOFOLLOW = true }, 0) catch |err| switch (err) {
+        error.NotFound => return createExclusiveLog(path),
+        else => return err,
+    };
+    const st = fsx.fstat(probe) catch |err| {
+        sys.close(probe);
+        return err;
+    };
+    sys.close(probe);
+    if (st.isReg()) {
+        const fd = try sys.openat(fsx.cwd, path, .{
+            .ACCMODE = .WRONLY,
+            .TRUNC = true,
+            .NOFOLLOW = true,
+            .NONBLOCK = true,
+        }, 0);
+        return requireRegular(fd);
+    }
+    if (st.mode & linux.S.IFMT != linux.S.IFIFO) return error.InvalidArgument;
+    try sys.unlinkat(fsx.cwd, path, 0);
+    return createExclusiveLog(path);
+}
+
 /// `run`: run COMMAND with its output on stdout and in LOGDIR/NAME.stdout.log,
 /// and when it fails keep its EasyBuild logs as `failed` does. Returns the
 /// command's status, or 128 plus the signal that ended it.
@@ -1024,8 +1073,9 @@ fn cmdRun(c: Ctx, args: []const [:0]const u8) u8 {
     common.atomic.makedirs(dir) catch |e| die("run: cannot create {s}: {t}", .{ dir, e });
     const log_path = std.fmt.allocPrint(a, "{s}/{s}.stdout.log", .{ dir, nm }) catch oom();
     // Not through a symbolic link at the log's name: the file it names would
-    // be emptied and written over.
-    const log_fd = sys.openat(fsx.cwd, log_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .NOFOLLOW = true, .CLOEXEC = true }, 0o640) catch |e|
+    // be emptied and written over. A FIFO at that name is replaced, so this
+    // open does not wait for a reader.
+    const log_fd = openRunStdout(log_path) catch |e|
         die("run: cannot write {s}: {t}", .{ log_path, e });
     defer sys.close(log_fd);
 
@@ -1055,6 +1105,9 @@ fn cmdRun(c: Ctx, args: []const [:0]const u8) u8 {
     var ignore: linux.Sigaction = .{ .handler = .{ .handler = linux.SIG.IGN }, .mask = linux.sigemptyset(), .flags = 0 };
     _ = linux.sigaction(linux.SIG.INT, &ignore, null);
     _ = linux.sigaction(linux.SIG.TERM, &ignore, null);
+    // A closed pipe must not kill this process before it keeps the logs.
+    // EPIPE from the write is ignored; the command is still waited for.
+    _ = linux.sigaction(linux.SIG.PIPE, &ignore, null);
 
     var buf: [64 * 1024]u8 = undefined;
     var log_ok = true;
@@ -1153,10 +1206,9 @@ fn cmdFailed(c: Ctx, args: []const [:0]const u8) u8 {
         .none => null,
     };
     defer if (src_path) |p| c.gpa.free(p);
-    // The path `eb --last-log` gives is opened as eb names it. The newest
-    // log found in TMP_LOGDIR was a regular file when it was listed, and is
-    // not opened through a symbolic link put at its name since.
-    const src = if (src_path) |p| fsx.openRegularNoAtime(fsx.cwd, p, fallback == null) catch null else null;
+    // Neither path is opened through a symbolic link. The file must be this
+    // user's, with one name, the same checks as a meson testlog.
+    const src = if (src_path) |p| fsx.openRegularNoAtime(fsx.cwd, p, false) catch null else null;
     if (src == null) {
         cli.out("No EasyBuild log to keep for {s}.\n", .{name});
         emitFailedSyslog(c, syslog_target, status, name, logdir_s, false, 0, false, "no-log");
@@ -1165,6 +1217,11 @@ fn cmdFailed(c: Ctx, args: []const [:0]const u8) u8 {
     defer {
         fsx.adviseDontNeed(src.?.fd);
         sys.close(src.?.fd);
+    }
+    if (src.?.stat.uid != sys.getuid() or src.?.stat.nlink != 1) {
+        cli.out("No EasyBuild log to keep for {s}.\n", .{name});
+        emitFailedSyslog(c, syslog_target, status, name, logdir_s, false, 0, false, "no-log");
+        return 0;
     }
 
     const src_text: ?[]u8 = fsx.readAll(c.gpa, src.?.fd, scan_limit) catch |err| blk: {
@@ -1272,7 +1329,7 @@ fn keepCommandOutput(c: Ctx, logdir: fsx.fd_t, logdir_s: []const u8, name: []con
     defer if (stdout_text) |t| c.gpa.free(t);
     const stdout_name = c.gpa.print("{s}.stdout.log", .{name}) catch return kept;
     defer c.gpa.free(stdout_name);
-    if (fsx.openRegularNoAtime(logdir, stdout_name, true)) |f| {
+    if (fsx.openRegularNoAtime(logdir, stdout_name, false)) |f| {
         defer sys.close(f.fd);
         stdout_text = fsx.readAll(c.gpa, f.fd, scan_limit) catch |err| blk: {
             warn("cannot scan {s}/{s}: {t}", .{ logdir_s, stdout_name, err });
@@ -1775,28 +1832,29 @@ fn followLists(c: Ctx, dir: fsx.fd_t, renames: *const Renames) void {
 /// holding its standard output or error when either is a file and, as srun
 /// passes the output on over a pipe, the run holding EB_PIPELINE_LOG_DIR, the
 /// log directory eb-pipeline exports. Such a run is still going.
-fn ownRuns(c: Ctx, arena: Allocator, root: fsx.fd_t) []const []const u8 {
+fn ownRuns(c: Ctx, arena: Allocator, root: fsx.fd_t) (fsx.Error || Allocator.Error)![]const []const u8 {
     var names: std.ArrayList([]const u8) = .empty;
     var rb: [sys.path_max]u8 = undefined;
-    const real = fsx.realpathFd(root, &rb) catch return &.{};
-    const here = arena.dupe(u8, if (std.mem.eql(u8, real, "/")) "" else real) catch return &.{};
+    const real = try fsx.realpathFd(root, &rb);
+    const here = try arena.dupe(u8, if (std.mem.eql(u8, real, "/")) "" else real);
     for ([_]fsx.fd_t{ 1, 2 }) |fd| {
         const st = fsx.fstat(fd) catch continue;
         if (!st.isReg() or st.nlink == 0) continue;
-        addRunOf(arena, &names, here, fsx.realpathFd(fd, &rb) catch continue);
+        const path = fsx.realpathFd(fd, &rb) catch continue;
+        try addRunOf(arena, &names, here, path);
     }
     if (c.getenv("EB_PIPELINE_LOG_DIR")) |d| if (d.len > 0) {
-        if (fsx.realpath(fsx.cwd, d, &rb)) |p| addRunOf(arena, &names, here, p) else |_| {}
+        if (fsx.realpath(fsx.cwd, d, &rb)) |p| try addRunOf(arena, &names, here, p) else |_| {}
     };
     return names.items;
 }
 
 /// Add the name of the directory directly under `root` that holds `path`.
-fn addRunOf(arena: Allocator, names: *std.ArrayList([]const u8), root: []const u8, path: []const u8) void {
+fn addRunOf(arena: Allocator, names: *std.ArrayList([]const u8), root: []const u8, path: []const u8) Allocator.Error!void {
     if (path.len <= root.len + 1 or !std.mem.startsWith(u8, path, root) or path[root.len] != '/') return;
     const rest = path[root.len + 1 ..];
     const name = rest[0 .. std.mem.findScalar(u8, rest, '/') orelse rest.len];
-    names.append(arena, arena.dupe(u8, name) catch return) catch return;
+    try names.append(arena, try arena.dupe(u8, name));
 }
 
 fn contains(names: []const []const u8, name: []const u8) bool {
@@ -1809,12 +1867,12 @@ fn contains(names: []const []const u8, name: []const u8) bool {
 /// build that is still going, whichever run it writes into. A link PID/fd/N
 /// has its owner's write bit when N is open for writing; for a file removed
 /// since, the link names the path it had, with " (deleted)" added.
-fn writtenRuns(gpa: Allocator, arena: Allocator, procfs: []const u8, root: fsx.fd_t) []const []const u8 {
+fn writtenRuns(gpa: Allocator, arena: Allocator, procfs: []const u8, root: fsx.fd_t) (fsx.Error || Allocator.Error)![]const []const u8 {
     var names: std.ArrayList([]const u8) = .empty;
     var rb: [sys.path_max]u8 = undefined;
-    const real = fsx.realpathFd(root, &rb) catch return &.{};
-    const here = arena.dupe(u8, if (std.mem.eql(u8, real, "/")) "" else real) catch return &.{};
-    const pd = fsx.openDir(fsx.cwd, procfs, false) catch return &.{};
+    const real = try fsx.realpathFd(root, &rb);
+    const here = try arena.dupe(u8, if (std.mem.eql(u8, real, "/")) "" else real);
+    const pd = try fsx.openDir(fsx.cwd, procfs, false);
     defer sys.close(pd);
     var dir_buf: [dir_buf_len]u8 align(8) = undefined;
     var pids: std.ArrayList([]u8) = .empty;
@@ -1825,12 +1883,12 @@ fn writtenRuns(gpa: Allocator, arena: Allocator, procfs: []const u8, root: fsx.f
     {
         var it = fsx.DirIter.initBorrowed(pd, &dir_buf);
         defer it.deinit(gpa);
-        while (it.next() catch null) |p| {
+        while (try it.next()) |p| {
             if (!allDigits(p.name)) continue;
-            const copy = gpa.dupe(u8, p.name) catch return names.items;
-            pids.append(gpa, copy) catch {
+            const copy = try gpa.dupe(u8, p.name);
+            pids.append(gpa, copy) catch |err| {
                 gpa.free(copy);
-                return names.items;
+                return err;
             };
         }
     }
@@ -1847,11 +1905,11 @@ fn writtenRuns(gpa: Allocator, arena: Allocator, procfs: []const u8, root: fsx.f
         {
             var fit = fsx.DirIter.initBorrowed(fds, &dir_buf);
             defer fit.deinit(gpa);
-            while (fit.next() catch null) |f| {
-                const copy = gpa.dupe(u8, f.name) catch continue;
-                ents.append(gpa, .{ .name = copy, .ino = f.ino }) catch {
+            while (try fit.next()) |f| {
+                const copy = try gpa.dupe(u8, f.name);
+                ents.append(gpa, .{ .name = copy, .ino = f.ino }) catch |err| {
                     gpa.free(copy);
-                    continue;
+                    return err;
                 };
             }
         }
@@ -1859,10 +1917,20 @@ fn writtenRuns(gpa: Allocator, arena: Allocator, procfs: []const u8, root: fsx.f
         for (ents.items) |f| {
             const st = fsx.statAtFlags(fds, f.name, stat_nofollow_cached, fsx.meta_statx_mask) catch continue;
             if (st.mode & 0o200 == 0) continue;
-            addRunOf(arena, &names, here, readLinkAt(fds, f.name, &rb) catch continue);
+            const path = readLinkAt(fds, f.name, &rb) catch continue;
+            try addRunOf(arena, &names, here, path);
         }
     }
     return names.items;
+}
+
+/// Whether `run` is open for writing now. A scan that cannot be finished is
+/// an error: an empty list would be treated as "nobody is writing".
+fn runBusy(c: Ctx, arena: Allocator, root: fsx.fd_t, run: []const u8) (fsx.Error || Allocator.Error)!bool {
+    const own = try ownRuns(c, arena, root);
+    if (contains(own, run)) return true;
+    const written = try writtenRuns(c.gpa, arena, "/proc", root);
+    return contains(written, run);
 }
 
 /// The target of the symbolic link `name` in `dir`.
@@ -1999,8 +2067,14 @@ fn cmdRotate(c: Ctx, args: []const [:0]const u8) u8 {
                 return lock_busy_exit;
             },
             // The file system cannot lock: Lustre without -o flock, NFS without
-            // a lock manager, or NFS for a file open only for reading.
-            else => warn("cannot lock {s}/{s}: {t}; rotating without the lock", .{ joinable(root_p), rotate_lock, err }),
+            // a lock manager, or NFS for a file open only for reading. Rotating
+            // anyway lets a second rotate delete or compress the same tree.
+            else => {
+                sys.close(lock.?);
+                lock = null;
+                warn("cannot lock {s}/{s}: {t}", .{ joinable(root_p), rotate_lock, err });
+                return 1;
+            },
         };
     }
     defer if (lock) |fd| sys.close(fd);
@@ -2029,8 +2103,14 @@ fn cmdRotate(c: Ctx, args: []const [:0]const u8) u8 {
         }
     }.lt);
 
-    const own = ownRuns(c, arena, root);
-    const written = writtenRuns(c.gpa, arena, "/proc", root);
+    const own = ownRuns(c, arena, root) catch |err| {
+        warn("cannot list runs this rotate writes: {t}", .{err});
+        return 1;
+    };
+    const written = writtenRuns(c.gpa, arena, "/proc", root) catch |err| {
+        warn("cannot list runs with a file open for writing: {t}", .{err});
+        return 1;
+    };
     var compressed: usize = 0;
     var deleted: usize = 0;
     for (runs.items) |run| {
@@ -2038,7 +2118,20 @@ fn cmdRotate(c: Ctx, args: []const [:0]const u8) u8 {
         // A later rotate takes a run that is still written into, by this
         // rotate or by a build that is still going.
         if (contains(own, run) or contains(written, run)) continue;
-        if (delete_after) |d| if (age >= @as(i64, @intCast(@min(d, std.math.maxInt(i64))))) {
+        const deleting = if (delete_after) |d|
+            age >= @as(i64, @intCast(@min(d, std.math.maxInt(i64))))
+        else
+            false;
+        const compressing = !deleting and age >= @as(i64, @intCast(@min(compress_after, std.math.maxInt(i64))));
+        if (!deleting and !compressing) continue;
+        // The snapshot above goes stale while an earlier run is compressed.
+        // Check this run again immediately before deleting or compressing it.
+        const busy = runBusy(c, arena, root, run) catch |err| {
+            warn("cannot tell whether {s}/{s} is still being written: {t}", .{ joinable(root_p), run, err });
+            return 1;
+        };
+        if (busy) continue;
+        if (deleting) {
             if (dry_run) {
                 cli.out("delete {s}/{s}\n", .{ joinable(root_p), run });
                 deleted += 1;
@@ -2050,8 +2143,7 @@ fn cmdRotate(c: Ctx, args: []const [:0]const u8) u8 {
             };
             deleted += 1;
             continue;
-        };
-        if (age < @as(i64, @intCast(@min(compress_after, std.math.maxInt(i64))))) continue;
+        }
         const dir = fsx.openDir(root, run, false) catch |err| {
             warn("cannot open {s}/{s}: {t}", .{ joinable(root_p), run, err });
             continue;
@@ -3203,11 +3295,11 @@ test "writtenRuns: the runs a process has a file in open for writing" {
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const names = writtenRuns(gpa, arena, "/proc", root);
+    const names = try writtenRuns(gpa, arena, "/proc", root);
     try std.testing.expect(contains(names, "20261113_235000"));
     try std.testing.expect(!contains(names, "20261001_120000"));
     try std.testing.expect(contains(names, "20261002_120000"));
-    try std.testing.expectEqual(@as(usize, 0), writtenRuns(gpa, arena, "/nonexistent", root).len);
+    try std.testing.expectError(error.NotFound, writtenRuns(gpa, arena, "/nonexistent", root));
 }
 
 test "parseSeconds" {
@@ -3259,12 +3351,12 @@ test "addRunOf" {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     var names: std.ArrayList([]const u8) = .empty;
-    addRunOf(arena, &names, "/logs", "/logs/20261113_235000/site-zen4/rotate.log");
-    addRunOf(arena, &names, "/logs", "/logs/20261110_120000");
-    addRunOf(arena, &names, "/logs", "/logs");
-    addRunOf(arena, &names, "/logs", "/logs/");
-    addRunOf(arena, &names, "/logs", "/logs2/20261113_235000/rotate.log");
-    addRunOf(arena, &names, "", "/20261101_120000/rotate.log");
+    try addRunOf(arena, &names, "/logs", "/logs/20261113_235000/site-zen4/rotate.log");
+    try addRunOf(arena, &names, "/logs", "/logs/20261110_120000");
+    try addRunOf(arena, &names, "/logs", "/logs");
+    try addRunOf(arena, &names, "/logs", "/logs/");
+    try addRunOf(arena, &names, "/logs", "/logs2/20261113_235000/rotate.log");
+    try addRunOf(arena, &names, "", "/20261101_120000/rotate.log");
     try std.testing.expectEqual(@as(usize, 3), names.items.len);
     try std.testing.expectEqualStrings("20261113_235000", names.items[0]);
     try std.testing.expectEqualStrings("20261110_120000", names.items[1]);

@@ -1,7 +1,7 @@
 # Build the pull request base and head, time both with airspeed velocity,
-# and post the comparison. The asv-perch step is the documented two-way
-# quick start. v1 and v1.2.2 currently point at the same commit; the step
-# pins the release tag v1.2.2.
+# and post the comparison from a second job. That job is the only one with
+# permission to write on the pull request, and it runs a commit-pinned
+# asv-perch rather than the movable v1.2.2 tag (commit 3910616093eb).
 name: benchmarks
 
 on:
@@ -9,7 +9,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -61,7 +60,26 @@ jobs:
             --set-commit-hash "$HEAD_SHA"
           printf 'main_sha=%s\npr_sha=%s\n' "$BASE_SHA" "$HEAD_SHA" > results/metadata.txt
 
-      - uses: HaoZeke/asv-perch@v1.2.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: asv-results
+          path: results/
+          if-no-files-found: error
+
+  comment:
+    needs: asv
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: asv-results
+          path: results
+
+      - uses: HaoZeke/asv-perch@3910616093eb463672fec90a2011ff71bfdff071 # v1.2.2
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           results-path: results/

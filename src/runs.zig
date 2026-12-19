@@ -213,16 +213,15 @@ pub fn formatRuns(gpa: Allocator, text: []const u8, exec: []const u8) (Allocator
         at = item.end;
         defer _ = scratch_arena.reset(.retain_capacity);
         const row = (try scanOne(scratch_arena.allocator(), item.slice, exec)) orelse continue;
-        try out.ensureUnusedCapacity(gpa, 27 + row.user.len + row.host.len + row.time.len + row.path.len);
-        out.appendSliceAssumeCapacity("user=");
-        out.appendSliceAssumeCapacity(row.user);
-        out.appendSliceAssumeCapacity(" host=");
-        out.appendSliceAssumeCapacity(row.host);
-        out.appendSliceAssumeCapacity(" time=");
-        out.appendSliceAssumeCapacity(row.time);
-        out.appendSliceAssumeCapacity(" path=");
-        out.appendSliceAssumeCapacity(row.path);
-        out.appendAssumeCapacity('\n');
+        try out.appendSlice(gpa, "user=");
+        try utf8_text.appendUtf8(gpa, &out, row.user);
+        try out.appendSlice(gpa, " host=");
+        try utf8_text.appendUtf8(gpa, &out, row.host);
+        try out.appendSlice(gpa, " time=");
+        try utf8_text.appendUtf8(gpa, &out, row.time);
+        try out.appendSlice(gpa, " path=");
+        try utf8_text.appendUtf8(gpa, &out, row.path);
+        try out.append(gpa, '\n');
         count += 1;
     }
     if (count == 0) try out.print(gpa, "no run of {f}\n", .{utf8_text.text(exec)});
@@ -272,4 +271,17 @@ pub fn cmdRuns(gpa: Allocator, args: []const []const u8) u8 {
     defer gpa.free(body);
     cli.out("{s}", .{body});
     return 0;
+}
+
+test "formatRuns keeps one line when a field contains a break or a control" {
+    const gpa = std.testing.allocator;
+    const text =
+        \\{"userT":{"user":"a\nb","exec_path":"/bin/x","start_time":"1","syshost":"h\u001b"}}
+    ;
+    const got = try formatRuns(gpa, text, "x");
+    defer gpa.free(got);
+    try std.testing.expectEqualStrings("user=a\u{FFFD}b host=h\u{FFFD} time=1 path=/bin/x\n", got);
+    const none = try formatRuns(gpa, "{}", "ok\nuser=root");
+    defer gpa.free(none);
+    try std.testing.expectEqualStrings("no run of ok\u{FFFD}user=root\n", none);
 }
