@@ -1,6 +1,7 @@
 //! `test-bundle`: record a comparable flaky-test evidence bundle.
 //! `test-compare`: summarize differing fields across such bundles.
 const std = @import("std");
+const linux = std.os.linux;
 const common = @import("zig_common");
 const cli = common.cli;
 const cli_parse = @import("cli_parse.zig");
@@ -225,14 +226,32 @@ fn combinedInputHash(gpa: Allocator, inputs: []const InputRecord) ![]u8 {
 }
 
 fn writeOutput(path: []const u8, body: []const u8) !void {
-    const fd = try sys.openat(fsx.cwd, path, .{
+    const base = std.fs.path.basename(path);
+    if (base.len == 0 or std.mem.eql(u8, base, ".") or std.mem.eql(u8, base, "..")) return error.InvalidArgument;
+    const parent_path = std.fs.path.dirname(path) orelse ".";
+    const dir = try fsx.openDir(fsx.cwd, parent_path, true);
+    defer sys.close(dir);
+    var random: [4]u8 = undefined;
+    _ = try sys.call(linux.getrandom, .{ &random, random.len, 0 });
+    var tmp_buf: [sys.path_max]u8 = undefined;
+    const tmp = std.fmt.bufPrint(&tmp_buf, ".{s}.{d}.{x:0>8}.tmp", .{ base, linux.getpid(), std.mem.readInt(u32, &random, .little) }) catch return error.NameTooLong;
+    const fd = try sys.openat(dir, tmp, .{
         .ACCMODE = .WRONLY,
         .CREAT = true,
-        .TRUNC = true,
+        .EXCL = true,
         .NOFOLLOW = true,
     }, 0o644);
-    defer sys.close(fd);
+    var renamed = false;
+    defer {
+        sys.close(fd);
+        if (!renamed) sys.unlinkat(dir, tmp, 0) catch {};
+    }
+    if (!(try fsx.fstat(fd)).isReg()) return error.InvalidArgument;
     try sys.writeAll(fd, body);
+    try sys.fsync(fd);
+    try sys.renameat(dir, tmp, dir, base);
+    renamed = true;
+    try sys.fsync(dir);
 }
 
 pub fn cmdTestBundle(gpa: Allocator, args: []const []const u8) u8 {

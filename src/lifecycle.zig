@@ -480,6 +480,12 @@ fn requireStringField(obj: std.json.ObjectMap, key: []const u8, label: []const u
     };
 }
 
+fn hasLineBreakOrNul(s: []const u8) bool {
+    return std.mem.indexOfScalar(u8, s, '\n') != null or
+        std.mem.indexOfScalar(u8, s, '\r') != null or
+        std.mem.indexOfScalar(u8, s, 0) != null;
+}
+
 fn parseUsageJson(arena: Allocator, path: []const u8, text: []const u8) UsageInput {
     const parsed = std.json.parseFromSlice(std.json.Value, arena, text, .{}) catch
         die("{s} is not valid JSON", .{path});
@@ -530,6 +536,10 @@ fn parseUsageJson(arena: Allocator, path: []const u8, text: []const u8) UsageInp
         const module = requireStringField(obj, "module", path);
         if (name.len == 0 or version.len == 0 or module.len == 0)
             die("{s} package entry has empty name, version or module", .{path});
+        if (std.mem.indexOfScalar(u8, name, 0) != null or
+            std.mem.indexOfScalar(u8, version, 0) != null or
+            std.mem.indexOfScalar(u8, module, 0) != null)
+            die("{s} package name, version or module must not contain a NUL byte", .{path});
         switch (requireObjectField(obj, "active", path)) {
             .bool => {},
             else => die("{s} package 'active' must be a boolean", .{path}),
@@ -753,6 +763,8 @@ fn runEbStackRebuildSet(
     {
         var inst_buf: std.ArrayList(u8) = .empty;
         for (packages) |pkg| {
+            if (hasLineBreakOrNul(pkg.module))
+                die("package module name contains a newline or NUL and cannot be passed to eb-stack rebuild-set", .{});
             inst_buf.print(arena, "{s}\n", .{pkg.module}) catch die("out of memory", .{});
         }
         const fd = sys.openat(work_fd, "installed.txt", .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .NOFOLLOW = true }, 0o600) catch |err|
@@ -766,12 +778,16 @@ fn runEbStackRebuildSet(
 
     if (candidates.len <= 32) {
         for (candidates) |ec| {
+            if (hasLineBreakOrNul(ec))
+                die("candidate easyconfig contains a newline or NUL and cannot be passed to eb-stack rebuild-set", .{});
             argv.appendSlice(arena, &.{ "--changed", ec }) catch die("out of memory", .{});
         }
     } else {
         const changed_path = arena.print("{s}/changed.txt", .{work_dir}) catch die("out of memory", .{});
         var chg_buf: std.ArrayList(u8) = .empty;
         for (candidates) |ec| {
+            if (hasLineBreakOrNul(ec))
+                die("candidate easyconfig contains a newline or NUL and cannot be passed to eb-stack rebuild-set", .{});
             chg_buf.print(arena, "{s}\n", .{ec}) catch die("out of memory", .{});
         }
         const fd = sys.openat(work_fd, "changed.txt", .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .NOFOLLOW = true }, 0o600) catch |err|
@@ -942,7 +958,8 @@ const Counts = struct {
 fn formatText(arena: Allocator, entries: []const Entry) Allocator.Error![]u8 {
     var out: std.ArrayList(u8) = .empty;
     for (entries) |ent| {
-        try out.print(arena, "{s} {s} hits={d} ", .{ ent.action.name(), ent.module, ent.hits });
+        const module_e = try escapeLua(arena, ent.module);
+        try out.print(arena, "{s} {s} hits={d} ", .{ ent.action.name(), module_e, ent.hits });
         if (ent.idle_days) |d| {
             try out.print(arena, "idle_days={d}", .{d});
         } else {
@@ -955,12 +972,26 @@ fn formatText(arena: Allocator, entries: []const Entry) Allocator.Error![]u8 {
             try out.appendSlice(arena, " dependents=");
             for (ent.dependents, 0..) |dep, idx| {
                 if (idx > 0) try out.append(arena, ',');
-                try out.appendSlice(arena, dep);
+                try out.appendSlice(arena, try escapeLua(arena, dep));
             }
         }
-        try out.print(arena, " reason=\"{s}\"\n", .{ent.reason});
+        try out.print(arena, " reason=\"{s}\"\n", .{try escapeLua(arena, ent.reason)});
     }
     return try out.toOwnedSlice(arena);
+}
+
+/// Days since `last_epoch` when the report has one. A package under
+/// `min_hits` still uses that clock: the since-window is only the fallback
+/// when no timestamp was recorded. `null` means the hit count is high enough
+/// to matter and the timestamp is missing.
+fn idleDays(now_epoch: f64, last_epoch: ?f64, hits: u64, min_hits: u64, observed_days: ?u64) ?u64 {
+    const idle_from_last: ?u64 = if (last_epoch) |le|
+        (if (now_epoch >= le) @as(u64, @intFromFloat(@floor((now_epoch - le) / 86400.0))) else 0)
+    else
+        null;
+    if (idle_from_last) |d| return d;
+    if (hits >= min_hits) return null;
+    return observed_days;
 }
 
 const JsonEntry = struct {
@@ -1121,13 +1152,7 @@ pub fn cmdLifecycle(
 
     for (usage_in.packages) |pkg| {
         const easyconfig = arena.print("{s}-{s}.eb", .{ pkg.name, pkg.version }) catch die("out of memory", .{});
-        const idle_days: ?u64 = if (pkg.hits >= policy.min_hits)
-            (if (pkg.last_epoch) |le|
-                (if (now_epoch >= le) @as(u64, @intFromFloat(@floor((now_epoch - le) / 86400.0))) else 0)
-            else
-                null)
-        else
-            observed_days;
+        const idle_days = idleDays(now_epoch, pkg.last_epoch, pkg.hits, policy.min_hits, observed_days);
 
         var ent: Entry = .{
             .name = pkg.name,
@@ -1398,6 +1423,39 @@ test "formatModulerc escapes a raw newline in a module name before the comment l
     while (lines.next()) |line| {
         try std.testing.expect(std.mem.eql(u8, line, "app = \"pwned\"") == false);
     }
+}
+
+test "idle days follow the last hit even below min_hits" {
+    const now: f64 = 1_700_000_000;
+    const day: f64 = 86400;
+    try std.testing.expectEqual(@as(?u64, 1), idleDays(now, now - day, 1, 2, 400));
+    try std.testing.expectEqual(@as(?u64, 0), idleDays(now, now + day, 1, 2, 400));
+    try std.testing.expectEqual(@as(?u64, 400), idleDays(now, null, 0, 2, 400));
+    try std.testing.expectEqual(@as(?u64, null), idleDays(now, null, 2, 2, 400));
+}
+
+test "formatText keeps a newline inside one record" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const deps = [_][]const u8{"Bar/9.0\nkeep Evil/1.0 hits=0"};
+    const entries = [_]Entry{.{
+        .name = "Foo",
+        .version = "1.0",
+        .module = "Foo/1.0",
+        .easyconfig = "Foo-1.0.eb",
+        .action = .keep,
+        .hits = 0,
+        .last = null,
+        .idle_days = 1,
+        .dependents = &deps,
+        .reason = "has installed dependents: Bar/9.0\nkeep Evil/1.0 hits=0",
+    }};
+    const text = try formatText(arena, &entries);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, text, "\n"));
+    try std.testing.expect(std.mem.indexOf(u8, text, "\\n") != null);
+    try std.testing.expect(hasLineBreakOrNul("Dep/1\n.0"));
+    try std.testing.expect(!hasLineBreakOrNul("Dep/1.0"));
 }
 
 test "parseFiniteNonNeg rejects overflow-inducing epochs and non-finite inputs" {

@@ -552,11 +552,17 @@ const EntryScan = struct {
 /// without white space is such a fold, and runs on into the next line.
 fn flatEntry(arena: Allocator, text: []const u8, from: usize, unwrap: bool) Allocator.Error![]const u8 {
     var out: std.ArrayList(u8) = .empty;
+    // Stripped lines are discarded with this arena. Only the flattened
+    // entry, which is the path the caller keeps, goes into `arena`.
+    var scratch_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer scratch_state.deinit();
+    const tmp = scratch_state.allocator();
     var it: Lines = .{ .text = text, .pos = from };
     var n: usize = 0;
     var fold = false;
     while (it.next()) |l| : (n += 1) {
-        const shown = try visible(arena, l.text);
+        _ = scratch_state.reset(.retain_capacity);
+        const shown = try visible(tmp, l.text);
         if (n > entry_lines or (n > 0 and std.mem.startsWith(u8, shown, "== "))) break;
         var words = std.mem.tokenizeAny(u8, shown, space);
         var first = true;
@@ -581,17 +587,31 @@ fn easyconfigWrapped(arena: Allocator, text: []const u8, from: usize) Allocator.
     return v;
 }
 
-/// What a log records about its build's failure. EasyBuild's own error line
-/// is, in a session log, its first `EasyBuild encountered an error`; on the
-/// terminal, where its first `ERROR:` may only say `Shell command failed!`,
-/// the `FAILED: Installation ended unsuccessfully` entry, which carries the
-/// message; failing either, the other. The step is the one that entry
-/// names; else the last step the log shows starting before the failure, or
-/// before its end when it records none. The error line is the first
-/// compiler or linker error from that step's start to EasyBuild's error
-/// line, as a failed command's output in a session log has one; without
-/// one, EasyBuild's error line. A session log shows no error before its
-/// first step, as what comes before is EasyBuild dumping its configuration.
+fn retain(arena: Allocator, copied: bool, s: []const u8) Allocator.Error![]const u8 {
+    return if (copied) try arena.dupe(u8, s) else s;
+}
+
+/// Index of `ended_marker` when `line` is a real failure record. A quoted or
+/// debug mention of the phrase, without `FAILED:` on that same line, is not.
+fn failureRecord(line: []const u8) ?usize {
+    const at = std.ascii.findIgnoreCase(line, ended_marker) orelse return null;
+    if (std.mem.find(u8, line, "FAILED:") == null) return null;
+    return at;
+}
+
+/// What a log records about its build's failure. On the terminal the last
+/// `FAILED:` line that says the installation ended unsuccessfully carries
+/// the message (an earlier `ERROR:` may only say `Shell command failed!`).
+/// In a session log that line is the same `FAILED:` record; the message
+/// stays the earlier `EasyBuild encountered an error` when the log has one.
+/// A quoted mention of the phrase is not that line. The step is the one
+/// that entry names; else the last step the log shows starting before the
+/// failure, or before its end when it records none. The error line is the
+/// first compiler or linker error from that step's start to EasyBuild's
+/// error line, as a failed command's output in a session log has one;
+/// without one, EasyBuild's error line. A session log shows no error before
+/// its first step, as what comes before is EasyBuild dumping its
+/// configuration.
 pub fn analyze(arena: Allocator, text: []const u8, source: Source) Allocator.Error!Analysis {
     var a: Analysis = .{};
     var last_step: ?[]const u8 = null;
@@ -599,52 +619,78 @@ pub fn analyze(arena: Allocator, text: []const u8, source: Source) Allocator.Err
     var report: ?Line = null;
     var ended: ?Line = null;
     var ended_at: usize = 0;
+    var ended_candidate: ?Line = null;
+    var ended_step: ?[]const u8 = null;
+    var ended_package: ?[]const u8 = null;
+    var ended_easyconfig: ?[]const u8 = null;
+    var ended_message: ?[]const u8 = null;
+    var ended_report: ?Line = null;
+    // Coloured lines are stripped here and discarded on the next line. The
+    // command arena keeps only the package, easyconfig, message, and step.
+    var scratch_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer scratch_state.deinit();
+    const tmp = scratch_state.allocator();
     var it: Lines = .{ .text = text };
     while (it.next()) |l| {
+        _ = scratch_state.reset(.retain_capacity);
         // The failure line can be as long as the log. Do not copy it here.
         // `entryOf` reads the step, the duration and the message from it.
-        if (std.ascii.findIgnoreCase(l.text, ended_marker)) |i| {
+        if (failureRecord(l.text)) |at| {
             ended = l;
-            ended_at = l.start + i;
-            break;
+            ended_at = l.start + at;
+            ended_candidate = candidate;
+            ended_step = last_step;
+            ended_package = a.package;
+            ended_easyconfig = a.easyconfig;
+            ended_message = a.message;
+            ended_report = report;
+            candidate = null;
+            continue;
         }
-        const shown = try visible(arena, l.text);
         if (report != null and source == .session) continue;
-        if (try stepStarted(arena, shown)) |s| {
-            last_step = s;
+        const copied = std.mem.findScalar(u8, l.text, 0x1b) != null;
+        const shown = try visible(tmp, l.text);
+        if (try stepStarted(tmp, shown)) |s| {
+            last_step = try retain(arena, copied, s);
             candidate = null;
         } else if (after(shown, "building and installing ")) |rest| {
-            a.package = std.mem.trimEnd(u8, std.mem.trim(u8, rest, space), ".");
+            const pkg = std.mem.trimEnd(u8, std.mem.trim(u8, rest, space), ".");
+            a.package = try retain(arena, copied, pkg);
         } else if (after(shown, "processing EasyBuild easyconfig ")) |rest| {
             const p = std.mem.trim(u8, rest, space);
             if (p.len > 0) {
-                a.easyconfig = p;
+                a.easyconfig = try retain(arena, copied, p);
             } else if (source == .stdout) {
                 if (try easyconfigWrapped(arena, text, l.start)) |path| a.easyconfig = path;
             }
         }
         if (report == null) if (reportOf(shown, source)) |m| {
             report = l;
-            a.message = m;
+            a.message = try retain(arena, copied, m);
             continue;
         };
         if (candidate == null and (source == .stdout or last_step != null) and isCompilerOrLinkerError(shown))
             candidate = l;
     }
     if (ended) |e| {
-        const keep = report == null or source == .stdout;
-        const entry = try entryOf(arena, text, ended_at, source == .stdout, keep);
-        a.step = entry.step;
+        a.package = ended_package;
+        a.easyconfig = ended_easyconfig;
+        const keep_message = ended_report == null or source == .stdout;
+        const entry = try entryOf(arena, text, ended_at, source == .stdout, keep_message);
+        a.step = entry.step orelse ended_step;
         a.duration_s = entry.duration_s;
-        if (keep) {
+        if (keep_message) {
             report = e;
             a.message = entry.message;
+        } else {
+            report = ended_report;
+            a.message = ended_message;
         }
-    }
-    if (a.step == null) a.step = last_step;
+    } else a.step = last_step;
     if (report) |r| {
         a.failed = true;
-        a.error_line = if (candidate) |c| (if (c.no < r.no) c else r) else r;
+        const cand = if (ended != null) ended_candidate else candidate;
+        a.error_line = if (cand) |c| (if (c.no < r.no) c else r) else r;
     }
     return a;
 }
@@ -671,7 +717,7 @@ pub fn verdict(arena: Allocator, text: []const u8) Allocator.Error!Verdict {
         } else if (std.mem.find(u8, l.text, "FAILED: Installation ended unsuccessfully")) |i| {
             const entry = try entryOf(arena, text, l.start + i, true, false);
             v = .{ .outcome = .failed, .duration_s = entry.duration_s };
-        } else if (std.mem.startsWith(u8, try visible(arena, l.text), "ERROR:") and v.outcome != .failed) {
+        } else if (v.outcome != .failed and visibleStartsWith(l.text, "ERROR:")) {
             v = .{ .outcome = .failed };
         }
     }
@@ -804,7 +850,9 @@ fn logOf(file: []const u8) ?struct { Kind, []const u8 } {
 const Build = struct {
     name: []const u8,
     stdout: ?[]const u8 = null,
+    stdout_alt: ?[]const u8 = null,
     session: ?[]const u8 = null,
+    session_alt: ?[]const u8 = null,
 
     fn lessThan(_: void, a: Build, b: Build) bool {
         return std.mem.lessThan(u8, a.name, b.name);
@@ -812,7 +860,9 @@ const Build = struct {
 };
 
 /// The builds in a target directory, by NAME. Of a plain log and its `.gz`,
-/// the plain one counts: rotate removes it only once the `.gz` is whole.
+/// the plain one is preferred when it has text: rotate removes it only once
+/// the `.gz` is whole. A missing, empty, or unreadable plain file falls
+/// back to that `.gz`.
 fn buildsIn(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8) Allocator.Error![]const Build {
     var map: std.StringArrayHashMapUnmanaged(Build) = .empty;
     var dir_buf: [dir_buf_len]u8 align(8) = undefined;
@@ -826,12 +876,23 @@ fn buildsIn(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8) 
         if (!isKind(dir, e, fsx.DT.REG)) continue;
         const gop = try map.getOrPut(arena, try arena.dupe(u8, name));
         if (!gop.found_existing) gop.value_ptr.* = .{ .name = gop.key_ptr.* };
+        const gz_name = std.mem.endsWith(u8, e.name, ".gz");
         const slot = switch (kind) {
             .stdout => &gop.value_ptr.stdout,
             .session => &gop.value_ptr.session,
         };
-        if (slot.* == null or (std.mem.endsWith(u8, slot.*.?, ".gz") and !std.mem.endsWith(u8, e.name, ".gz")))
+        const alt = switch (kind) {
+            .stdout => &gop.value_ptr.stdout_alt,
+            .session => &gop.value_ptr.session_alt,
+        };
+        if (slot.* == null) {
             slot.* = try arena.dupe(u8, e.name);
+        } else if (gz_name and !std.mem.endsWith(u8, slot.*.?, ".gz")) {
+            if (alt.* == null) alt.* = try arena.dupe(u8, e.name);
+        } else if (!gz_name and std.mem.endsWith(u8, slot.*.?, ".gz")) {
+            if (alt.* == null) alt.* = slot.*;
+            slot.* = try arena.dupe(u8, e.name);
+        }
     }
     std.mem.sort(Build, map.values(), {}, Build.lessThan);
     return map.values();
@@ -846,23 +907,61 @@ fn readOrWarn(gpa: Allocator, dir: fsx.fd_t, dir_s: []const u8, name: []const u8
     };
 }
 
-/// How a build went: EasyBuild's output says; when it does not, a kept
-/// session log means it failed.
-fn outcomeOf(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8, b: Build) Allocator.Error!Verdict {
-    var v: Verdict = .{};
-    if (b.stdout) |name| if (readOrWarn(gpa, dir, dir_s, name)) |text| {
+fn readNonEmpty(gpa: Allocator, dir: fsx.fd_t, dir_s: []const u8, name: []const u8) ?[]u8 {
+    const text = readOrWarn(gpa, dir, dir_s, name) orelse return null;
+    if (text.len != 0) return text;
+    gpa.free(text);
+    return null;
+}
+
+/// `plain` when it has text, otherwise `alt`. `plain` is already the `.gz`
+/// when that is the only file; a non-empty plain log wins when both exist.
+fn readEither(gpa: Allocator, dir: fsx.fd_t, dir_s: []const u8, plain: ?[]const u8, alt: ?[]const u8) ?struct { []const u8, []u8 } {
+    if (plain) |name| if (readNonEmpty(gpa, dir, dir_s, name)) |text| return .{ name, text };
+    if (alt) |name| if (readNonEmpty(gpa, dir, dir_s, name)) |text| return .{ name, text };
+    return null;
+}
+
+const ReadOutcome = struct {
+    verdict: Verdict = .{},
+    log_name: ?[]const u8 = null,
+};
+
+fn readOutcome(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8, b: Build) Allocator.Error!ReadOutcome {
+    var out: ReadOutcome = .{};
+    if (readEither(gpa, dir, dir_s, b.stdout, b.stdout_alt)) |got| {
+        const name, const text = got;
         defer gpa.free(text);
-        v = try verdict(arena, text);
-    };
-    if (v.outcome == .unknown and b.session != null) v.outcome = .failed;
-    return v;
+        out.verdict = try verdict(arena, text);
+        out.log_name = name;
+    }
+    if (out.verdict.outcome == .unknown and (b.session != null or b.session_alt != null))
+        out.verdict.outcome = .failed;
+    return out;
+}
+
+/// How a build went: EasyBuild's output says; when it does not, a kept
+/// session log means it failed. An empty, missing, or unreadable plain log
+/// falls back to its `.gz`.
+fn outcomeOf(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8, b: Build) Allocator.Error!Verdict {
+    return (try readOutcome(gpa, arena, dir, dir_s, b)).verdict;
 }
 
 /// The failure a failed build's logs record: its kept session log when it
-/// has one, else EasyBuild's output.
+/// has one, else EasyBuild's output. An empty plain log falls back to `.gz`.
 fn failureOf(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8, target: []const u8, b: Build, v: Verdict) Allocator.Error!Failure {
-    const log_name = b.session orelse b.stdout.?;
-    const source: Source = if (b.session != null) .session else .stdout;
+    const use_session = b.session != null or b.session_alt != null;
+    const source: Source = if (use_session) .session else .stdout;
+    const primary = if (use_session) b.session else b.stdout;
+    const alt = if (use_session) b.session_alt else b.stdout_alt;
+    const fallback = primary orelse alt orelse b.stdout orelse b.stdout_alt.?;
+    var log_name = fallback;
+    var text_opt: ?[]u8 = null;
+    if (readEither(gpa, dir, dir_s, primary, alt)) |got| {
+        const name, const text = got;
+        log_name = name;
+        text_opt = text;
+    }
     var f: Failure = .{
         .target = if (target.len == 0) null else try utf8(arena, target),
         .name = try utf8(arena, b.name),
@@ -874,7 +973,7 @@ fn failureOf(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8,
         .log = try utf8(arena, try std.fs.path.join(arena, &.{ dir_s, log_name })),
         .@"error" = null,
     };
-    const text = readOrWarn(gpa, dir, dir_s, log_name) orelse return f;
+    const text = text_opt orelse return f;
     defer gpa.free(text);
     const a = try analyze(arena, text, source);
     f.package = try own(arena, a.package);
@@ -886,10 +985,17 @@ fn failureOf(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8,
     return f;
 }
 
-/// Whether a directory name is a run's, YYYYMMDD_HHMMSS.
-fn isRunName(name: []const u8) bool {
+/// `YYYYMMDD_HHMMSS` character shape, not a calendar date.
+fn isRunShape(name: []const u8) bool {
     if (name.len != 15 or name[8] != '_') return false;
     for (name, 0..) |ch, i| if (i != 8 and !std.ascii.isDigit(ch)) return false;
+    return true;
+}
+
+/// Whether a directory name is a run's: `YYYYMMDD_HHMMSS` and a real
+/// timestamp, the same month, day, and clock check as `--since` / `--until`.
+fn isRunName(name: []const u8) bool {
+    _ = parseDateBound(name, false) catch return false;
     return true;
 }
 
@@ -1080,7 +1186,7 @@ fn parseDateBound(raw: []const u8, is_until: bool) error{InvalidDate}![15]u8 {
         y_s = raw[0..4];
         m_s = raw[4..6];
         d_s = raw[6..8];
-    } else if (raw.len == 15 and isRunName(raw)) {
+    } else if (isRunShape(raw)) {
         y_s = raw[0..4];
         m_s = raw[4..6];
         d_s = raw[6..8];
@@ -1416,16 +1522,17 @@ pub fn cmdHistory(gpa: Allocator, args: []const [:0]const u8) u8 {
             const builds = buildsIn(gpa, arena, dir, dir_s) catch die(oom, .{});
             for (builds) |b| {
                 if (!isBuildOf(b.name, package)) continue;
-                const v = outcomeOf(gpa, arena, dir, dir_s, b) catch die(oom, .{});
-                if (failed_only and v.outcome != .failed) continue;
-                counts.add(v.outcome);
-                const log = std.fs.path.join(arena, &.{ dir_s, b.stdout orelse b.session.? }) catch die(oom, .{});
+                const o = readOutcome(gpa, arena, dir, dir_s, b) catch die(oom, .{});
+                if (failed_only and o.verdict.outcome != .failed) continue;
+                counts.add(o.verdict.outcome);
+                const log_name = o.log_name orelse b.stdout orelse b.stdout_alt orelse b.session orelse b.session_alt orelse continue;
+                const log = std.fs.path.join(arena, &.{ dir_s, log_name }) catch die(oom, .{});
                 kept.append(arena, .{
                     .run = r,
                     .target = if (t.len == 0) null else utf8(arena, t) catch die(oom, .{}),
                     .name = utf8(arena, b.name) catch die(oom, .{}),
-                    .outcome = v.outcome,
-                    .duration_s = v.duration_s,
+                    .outcome = o.verdict.outcome,
+                    .duration_s = o.verdict.duration_s,
                     .log = utf8(arena, log) catch die(oom, .{}),
                 }) catch die(oom, .{});
             }
@@ -1876,6 +1983,85 @@ test "coloured EasyBuild output" {
     try testing.expectEqualStrings("shell command failed", bare.message.?);
 }
 
+test "analyze uses the last FAILED record, not an earlier mention of the phrase" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const before =
+        \\DEBUG note: installation ended unsuccessfully in older log (took 1 sec)
+        \\src/hello.c:10: error: 'x' undeclared
+        \\== FAILED: Installation ended unsuccessfully: shell command failed in build step (took 9 secs)
+        \\
+    ;
+    var a = try analyze(arena, before, .stdout);
+    try testing.expectEqualStrings("build", a.step.?);
+    try testing.expectEqualStrings("shell command failed in build step", a.message.?);
+    try testing.expectEqual(@as(?u64, 9), a.duration_s);
+    try testing.expectEqual(@as(usize, 2), a.error_line.?.no);
+
+    const after_failed =
+        \\DEBUG note: installation ended unsuccessfully in older log (took 1 sec)
+        \\== FAILED: Installation ended unsuccessfully: shell command failed in build step (took 9 secs)
+        \\src/hello.c:10: error: 'x' undeclared
+        \\
+    ;
+    a = try analyze(arena, after_failed, .stdout);
+    try testing.expectEqual(@as(?u64, 9), a.duration_s);
+    try testing.expectEqual(@as(usize, 2), a.error_line.?.no);
+
+    const coloured = "\x1b[31mbuilding and installing pkg/1.0.\x1b[0m\n";
+    const kept = try analyze(arena, coloured, .stdout);
+    try testing.expectEqualStrings("pkg/1.0", kept.package.?);
+}
+
+test "verdict does not retain a coloured line" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const before = arena_state.queryCapacity();
+    const line = "\x1b[31mcc1: note: plain text\x1b[0m\n";
+    _ = try verdict(arena_state.allocator(), line);
+    _ = try verdict(arena_state.allocator(), line);
+    try testing.expectEqual(before, arena_state.queryCapacity());
+}
+
+test "an empty plain log falls back to its gzip" {
+    const gpa = testing.allocator;
+    const base = try @import("test_tmpdir.zig").testDir(gpa, "why-gz");
+    defer gpa.free(base);
+    defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
+    const dir = try fsx.openDir(fsx.cwd, base, false);
+    defer sys.close(dir);
+    const empty = try sys.openat(dir, "hello.stdout.log", .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true }, 0o644);
+    sys.close(empty);
+    const body = "== FAILED: Installation ended unsuccessfully: shell command failed (took 9 secs)\n";
+    var aw: std.Io.Writer.Allocating = try .initCapacity(gpa, 256);
+    defer aw.deinit();
+    const window = try gpa.alloc(u8, std.compress.flate.max_window_len);
+    defer gpa.free(window);
+    var c = try std.compress.flate.Compress.init(&aw.writer, window, .gzip, .best);
+    try c.writer.writeAll(body);
+    try c.finish();
+    const gz = try sys.openat(dir, "hello.stdout.log.gz", .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true }, 0o644);
+    try sys.writeAll(gz, aw.written());
+    sys.close(gz);
+
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const builds = try buildsIn(gpa, arena, dir, base);
+    try testing.expectEqual(@as(usize, 1), builds.len);
+    var v = try outcomeOf(gpa, arena, dir, base, builds[0]);
+    try testing.expectEqual(Outcome.failed, v.outcome);
+    try testing.expectEqual(@as(?u64, 9), v.duration_s);
+
+    const plain = try sys.openat(dir, "hello.stdout.log", .{ .ACCMODE = .WRONLY, .TRUNC = true }, 0o644);
+    try sys.writeAll(plain, "== COMPLETED: Installation ended successfully (took 2 secs)\n");
+    sys.close(plain);
+    v = try outcomeOf(gpa, arena, dir, base, builds[0]);
+    try testing.expectEqual(Outcome.success, v.outcome);
+    try testing.expectEqual(@as(?u64, 2), v.duration_s);
+}
+
 test "gunzip reads what gzip wrote, and refuses what it did not" {
     const gpa = testing.allocator;
     var plain: std.ArrayList(u8) = .empty;
@@ -1954,8 +2140,14 @@ test "logOf and isRunName" {
     try testing.expect(logOf(".stdout.log") == null);
     try testing.expect(logOf("a.keep-logs.log") == null);
     try testing.expect(isRunName("20261117_040615"));
+    try testing.expect(isRunName("20240229_120000"));
     try testing.expect(!isRunName("20261117-040615"));
     try testing.expect(!isRunName("2026111_0406150"));
+    try testing.expect(!isRunName("99999999_999999"));
+    try testing.expect(!isRunName("20261399_999999"));
+    try testing.expect(!isRunName("20261117_240000"));
+    try testing.expect(!isRunName("20260229_120000"));
+    try testing.expect(!isRunName("20261301_000000"));
 }
 
 test "isBuildOf takes a name or its start up to a dash" {

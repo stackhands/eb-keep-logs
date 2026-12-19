@@ -61,18 +61,53 @@ pub fn lastCommandOutput(text: []const u8) ?[]const u8 {
     return last;
 }
 
-/// What `lastCommandOutput` finds in a session log, unless the lines after
-/// it record that command ending well: EasyBuild logs "... completed
-/// successfully" or "... FAILED (exit code N)" when a command ends, and
-/// nothing when the build died while it ran.
+fn lineShellSucceeded(line: []const u8) bool {
+    return std.mem.endsWith(u8, std.mem.trimEnd(u8, line, "\r\t "), "Shell command completed successfully");
+}
+
+fn lineShellFailed(line: []const u8) bool {
+    const failed_marker = "Shell command FAILED (exit code ";
+    const trimmed = std.mem.trimEnd(u8, line, "\r\t ");
+    if (trimmed.len == 0 or trimmed[trimmed.len - 1] != ')') return false;
+    var digits: usize = 0;
+    var i: usize = trimmed.len - 1;
+    while (i > 0) {
+        i -= 1;
+        if (trimmed[i] < '0' or trimmed[i] > '9') {
+            i += 1;
+            break;
+        }
+        digits += 1;
+        if (i == 0) break;
+    }
+    if (digits == 0 or i < failed_marker.len) return false;
+    return std.mem.eql(u8, trimmed[i - failed_marker.len .. i], failed_marker);
+}
+
+/// What `lastCommandOutput` finds, unless a later EasyBuild outcome line says
+/// the command ended well. A line counts only when it ends with
+/// `Shell command completed successfully` or
+/// `Shell command FAILED (exit code N)`. Any failure outcome wins over any
+/// success outcome. Phrases inside command output are ignored. No outcome
+/// line means the build died while it ran.
 pub fn failedCommandOutput(text: []const u8) ?[]const u8 {
     const path = lastCommandOutput(text) orelse return null;
     const end = @intFromPtr(path.ptr) - @intFromPtr(text.ptr) + path.len;
     const nl = std.mem.findScalarPos(u8, text, end, '\n') orelse return path;
-    const after = text[nl + 1 ..];
-    const ok = std.mem.find(u8, after, " completed successfully") orelse return path;
-    if (std.mem.find(u8, after[0..ok], " FAILED (exit code ") != null) return path;
-    return null;
+    var rest = text[nl + 1 ..];
+    var failed = false;
+    var succeeded = false;
+    while (rest.len > 0) {
+        const line_end = std.mem.findScalarPos(u8, rest, 0, '\n') orelse rest.len;
+        const line = rest[0..line_end];
+        if (lineShellFailed(line)) failed = true;
+        if (lineShellSucceeded(line)) succeeded = true;
+        if (line_end == rest.len) break;
+        rest = rest[line_end + 1 ..];
+    }
+    if (failed) return path;
+    if (succeeded) return null;
+    return path;
 }
 
 /// Whether a meson testlog's summary shows every test passing: an "Ok:"
@@ -172,8 +207,12 @@ test "failedCommandOutput" {
     const ok = "== run.py:650 INFO Shell command completed successfully\n";
     const failed = "== run.py:652 WARNING Shell command FAILED (exit code 2)\n";
     try std.testing.expectEqualStrings("/e/run-shell-cmd-output/make-1/out.txt", failedCommandOutput(cmd ++ failed ++ ok).?);
-    try std.testing.expect(failedCommandOutput(cmd ++ ok ++ failed) == null);
+    // A later failure wins over an earlier success outcome.
+    try std.testing.expectEqualStrings("/e/run-shell-cmd-output/make-1/out.txt", failedCommandOutput(cmd ++ ok ++ failed).?);
     try std.testing.expect(failedCommandOutput(cmd ++ "x\n" ++ ok) == null);
+    // A phrase inside the command's own output is not an outcome line.
+    const echoed = "echo \"build completed successfully\" > /tmp/x\n";
+    try std.testing.expectEqualStrings("/e/run-shell-cmd-output/make-1/out.txt", failedCommandOutput(cmd ++ echoed ++ failed).?);
     // No outcome: the build died while the command ran.
     try std.testing.expectEqualStrings("/e/run-shell-cmd-output/make-1/out.txt", failedCommandOutput(cmd ++ "x\n").?);
     try std.testing.expect(failedCommandOutput(cmd[0 .. cmd.len - 1]) != null);
