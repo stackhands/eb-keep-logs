@@ -1007,7 +1007,8 @@ fn createExclusiveLog(path: []const u8) sys.Error!fsx.fd_t {
 }
 
 /// Open `path` for the command's stdout log. A missing name is created. A
-/// regular file is truncated. A FIFO is removed and replaced, so the open
+/// regular file is truncated when the caller owns it and it has one name;
+/// any other regular file is refused. A FIFO is removed and replaced, so the open
 /// does not wait for a reader. A symbolic link is refused and left in place.
 fn openRunStdout(path: []const u8) sys.Error!fsx.fd_t {
     const probe = sys.openat(fsx.cwd, path, .{ .PATH = true, .NOFOLLOW = true }, 0) catch |err| switch (err) {
@@ -1020,13 +1021,19 @@ fn openRunStdout(path: []const u8) sys.Error!fsx.fd_t {
     };
     sys.close(probe);
     if (st.isReg()) {
-        const fd = try sys.openat(fsx.cwd, path, .{
+        // Opened without TRUNC: the file is emptied through this descriptor
+        // only once it is a regular file of the caller's with one name, so
+        // a file of another account or a hard link to one keeps its content.
+        const fd = try requireRegular(try sys.openat(fsx.cwd, path, .{
             .ACCMODE = .WRONLY,
-            .TRUNC = true,
             .NOFOLLOW = true,
             .NONBLOCK = true,
-        }, 0);
-        return requireRegular(fd);
+        }, 0));
+        errdefer sys.close(fd);
+        const held = try fsx.fstat(fd);
+        if (held.uid != sys.getuid() or held.nlink != 1) return error.AccessDenied;
+        if (linux.errno(linux.ftruncate(fd, 0)) != .SUCCESS) return error.AccessDenied;
+        return fd;
     }
     if (st.mode & linux.S.IFMT != linux.S.IFIFO) return error.InvalidArgument;
     try sys.unlinkat(fsx.cwd, path, 0);
