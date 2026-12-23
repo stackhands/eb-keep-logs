@@ -166,6 +166,70 @@ pub fn build(b: *std.Build) void {
     modulerc_safety_test.expectExitCode(0);
     modulerc_safety_test.has_side_effects = true;
 
+    const formal = b.step("formal", "Check the Lean 4 proofs and the action models in formal/");
+    // lean reads formal/lean-toolchain from formal/.
+    // One lean --version settles that toolchain before the checks start together.
+    const lean_pin = b.addSystemCommand(&.{ "lean", "--version" });
+    lean_pin.setCwd(b.path("formal"));
+    lean_pin.has_side_effects = true;
+    lean_pin.expectExitCode(0);
+    formal.dependOn(&lean_pin.step);
+    const lean_good = [_][]const u8{ "FailuresPass.lean", "FailuresQuiet.lean" };
+    for (lean_good) |file| {
+        const run = b.addSystemCommand(&.{ "lean", file });
+        run.setCwd(b.path("formal"));
+        run.has_side_effects = true;
+        run.step.dependOn(&lean_pin.step);
+        formal.dependOn(&run.step);
+    }
+    const lean_broken = [_][]const u8{
+        "FailuresPass-broken-width-previous.lean",
+        "FailuresPass-broken-width-seen.lean",
+        "FailuresPass-broken-failed.lean",
+        "FailuresPass-broken-list.lean",
+        "FailuresQuiet-broken.lean",
+    };
+    for (lean_broken) |file| {
+        const run = b.addSystemCommand(&.{ "lean", file });
+        run.setCwd(b.path("formal"));
+        run.has_side_effects = true;
+        run.expectExitCode(1);
+        run.step.dependOn(&lean_pin.step);
+        formal.dependOn(&run.step);
+    }
+    const tla_jar = b.option([]const u8, "tla2tools", "Path to tla2tools.jar") orelse "tla2tools.jar";
+    const tla_runs = [_]struct { model: []const u8, cfg: []const u8, meta: []const u8, code: u8, expect: []const []const u8 }{
+        .{ .model = "formal/FailuresPass.tla", .cfg = "formal/FailuresPass.cfg", .meta = ".zig-cache/tlc-good", .code = 0, .expect = &.{"Model checking completed. No error has been found."} },
+        .{ .model = "formal/FailuresPass.tla", .cfg = "formal/FailuresPass-broken.cfg", .meta = ".zig-cache/tlc-broken", .code = 12, .expect = &.{ "Error: Invariant OneBuildHeld is violated.", "State 2: <MeasureOne" } },
+        .{ .model = "formal/FailuresPass.tla", .cfg = "formal/FailuresPass-broken-count.cfg", .meta = ".zig-cache/tlc-broken-count", .code = 12, .expect = &.{ "Error: Invariant SameCount is violated.", "State 2: <MeasureOne" } },
+        .{ .model = "formal/FailuresPass.tla", .cfg = "formal/FailuresPass-broken-order.cfg", .meta = ".zig-cache/tlc-broken-order", .code = 12, .expect = &.{ "Error: Invariant MeasureBeforePrint is violated.", "State 2: <StartPrintEarly" } },
+        .{ .model = "formal/FailuresQuiet.tla", .cfg = "formal/FailuresQuiet.cfg", .meta = ".zig-cache/tlc-quiet", .code = 0, .expect = &.{"Model checking completed. No error has been found."} },
+        .{ .model = "formal/FailuresQuiet.tla", .cfg = "formal/FailuresQuiet-broken.cfg", .meta = ".zig-cache/tlc-quiet-broken", .code = 12, .expect = &.{ "Error: Invariant OwnQuiet is violated.", "State 2: <" } },
+    };
+    for (tla_runs) |item| {
+        const run = b.addSystemCommand(&.{
+            "java",
+            "-XX:+UseParallelGC",
+            "-cp",
+            tla_jar,
+            "tlc2.TLC",
+            "-nowarning",
+            "-workers",
+            "1",
+            "-noGenerateSpecTE",
+            "-metadir",
+            item.meta,
+            "-config",
+            item.cfg,
+            item.model,
+        });
+        run.setCwd(b.path("."));
+        run.has_side_effects = true;
+        run.expectExitCode(item.code);
+        for (item.expect) |text| run.expectStdOutMatch(text);
+        formal.dependOn(&run.step);
+    }
+
     const test_step = b.step("test", "Run the unit tests, the command-line suites and the expected-output cases");
     test_step.dependOn(&b.addRunArtifact(unit).step);
     test_step.dependOn(&suite.step);
