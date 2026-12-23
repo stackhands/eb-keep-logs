@@ -1,10 +1,3 @@
-/-
-  Broken witness for other_scan_keeps_warnings.
-  FailuresScan.walk in src/why.zig keeps the quiet state on that scan.
-  This claim shares one quiet state between two scans.
-  Lean must reject it.
--/
-
 def namesPath (quiet : Bool) : Bool :=
   !quiet
 

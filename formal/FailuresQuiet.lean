@@ -1,9 +1,3 @@
-/-
-  Data invariants for FailuresScan.walk in src/why.zig.
-  Each scan keeps its own quiet state.
-  Setting one scan quiet leaves the other scan's warnings as they were.
--/
-
 def namesPath (quiet : Bool) : Bool :=
   !quiet
 

@@ -1,5 +1,4 @@
 ---- MODULE FailuresPass ----
-\* Models FailuresScan.walk and emitFailures in src/why.zig.
 EXTENDS Naturals
 
 CONSTANTS Builds, KeepList, DropPrint, PrintEarly
@@ -11,7 +10,6 @@ vars == <<pass, index, held, measured, printed>>
 Init ==
     /\ pass = "measure"
     /\ index = 0
-    \* The broken keeper still holds one build.
     /\ held = IF KeepList THEN 1 ELSE 0
     /\ measured = 0
     /\ printed = 0
@@ -25,7 +23,6 @@ MeasureOne ==
     /\ held' = IF KeepList THEN held + 1 ELSE 1
     /\ UNCHANGED <<pass, printed>>
 
-\* Printing starts before any build is measured.
 StartPrintEarly ==
     /\ PrintEarly
     /\ pass = "measure"
@@ -33,7 +30,6 @@ StartPrintEarly ==
     /\ pass' = "print"
     /\ UNCHANGED <<index, held, measured, printed>>
 
-\* The broken print finishes with one row missing.
 DropPrinted ==
     /\ DropPrint
     /\ pass = "measure"
@@ -84,12 +80,9 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
 
-\* At most one failed build is held at a time.
 OneBuildHeld == held <= 1
 
-\* The print pass reports the same number the measure pass counted.
 SameCount == pass = "done" => printed = measured
 
-\* Printing starts only after the measure pass has seen every build.
 MeasureBeforePrint == pass = "print" /\ index = 0 => measured = Builds
 ====

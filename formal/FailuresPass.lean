@@ -1,9 +1,3 @@
-/-
-  Data invariants for MeasureFailures.one in src/why.zig.
-  The measured width is the longest column seen so far.
-  The failed count grows by one for each failed build.
--/
-
 def measureWidth (width seen : Nat) : Nat :=
   Nat.max width seen
 

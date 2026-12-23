@@ -1,10 +1,3 @@
-/-
-  Broken witness for count_failed.
-  MeasureFailures.one in src/why.zig counts a failed build.
-  This claim counts that build as zero.
-  Lean must reject it.
--/
-
 def countFailures : List Bool → Nat
   | [] => 0
   | true :: rest => countFailures rest + 1

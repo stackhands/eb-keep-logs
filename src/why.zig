@@ -34,9 +34,6 @@ fn die(comptime fmt: []const u8, args: anytype) noreturn {
     cli.die(tool, fmt, args);
 }
 
-/// The warning state of one reader.
-/// A later failures pass keeps its own quiet state here.
-/// The first pass of that scan already named each path it could not open or read.
 const Warnings = struct {
     quiet: bool = false,
 
@@ -1642,15 +1639,9 @@ const FailuresScan = struct {
     package_filter: ?[]const u8,
     target: ?[]const u8,
     date_filter: DateFilter,
-    /// The second pass stays quiet.
-    /// The first pass already named each path it could not open or read.
     quiet: bool = false,
-    /// Bytes the per-build arena still uses after the walk.
     held: usize = 0,
 
-    /// Calls `sink.one` for each failed build.
-    /// The item is valid only during that call.
-    /// Run names stay for the scan.
     fn walk(self: *FailuresScan, sink: anytype) void {
         const warnings: Warnings = .{ .quiet = self.quiet };
         const oom = "out of memory";
@@ -1730,8 +1721,6 @@ const PrintFailures = struct {
     widths: [4]usize,
     json: bool,
     wrote: bool = false,
-    /// Null writes stdout.
-    /// A test passes the list that keeps the bytes.
     keep: ?*std.ArrayList(u8) = null,
     gpa: Allocator,
 
@@ -1767,8 +1756,6 @@ pub fn cmdFailures(gpa: Allocator, args: []const [:0]const u8) u8 {
     return emitFailures(gpa, args, null);
 }
 
-/// Writes the failures report.
-/// A null keep writes stdout.
 fn emitFailures(gpa: Allocator, args: []const [:0]const u8, keep: ?*std.ArrayList(u8)) u8 {
     var parsed = switch (failures_cli.takeOrHelp(gpa, args)) {
         .help => return 0,
@@ -1823,8 +1810,6 @@ fn emitFailures(gpa: Allocator, args: []const [:0]const u8, keep: ?*std.ArrayLis
     var print: PrintFailures = .{ .out = &out, .widths = measure.widths, .json = as_json, .keep = keep, .gpa = gpa };
     if (as_json) {
         writeJson(&out.writer, report) catch die(oom, .{});
-        // The empty array closes the document.
-        // Reopen it for the rows.
         const written = out.written();
         const marker = "\"failures\":[";
         const at = std.mem.lastIndexOf(u8, written, marker) orelse die("failures report has no failures array", .{});
@@ -2482,13 +2467,10 @@ test "failures keeps the scratch of one build" {
     };
     var held: Held = .{};
     scan.walk(&held);
-    // The per-build arena is reset before each build.
-    // Keeping the 300-byte message from every run would pass 8 KiB.
     try testing.expect(scan.held > 0);
     try testing.expect(scan.held < 8 * 1024);
 }
 
-/// Points stderr at a new pipe and returns the saved stderr.
 fn holdStderr(pipe: *[2]i32) !i32 {
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.pipe2(pipe, .{ .CLOEXEC = true })));
     const saved = linux.dup(2);
@@ -2498,7 +2480,6 @@ fn holdStderr(pipe: *[2]i32) !i32 {
     return @intCast(saved);
 }
 
-/// Puts stderr back and returns what was written while it was held.
 fn releaseStderr(saved: i32, pipe: [2]i32, buf: []u8) ![]const u8 {
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.dup2(saved, 2)));
     _ = linux.close(saved);
@@ -2571,7 +2552,6 @@ test "a quiet failures scan leaves another scan's warnings" {
     restored = true;
     const said = try releaseStderr(saved, pipe, &buf);
     try testing.expect(inside.walked > 0);
-    // The loud scan names the unreadable log once for each walk inside the quiet scan.
     try testing.expectEqual(inside.walked, std.mem.count(u8, said, "bb.stdout.log.gz: BadGzip"));
     try testing.expect(quiet_scan.quiet);
     try testing.expect(!loud_scan.quiet);
