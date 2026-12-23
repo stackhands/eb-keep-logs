@@ -101,4 +101,56 @@ The first Lean run needs the network to fetch that pin.
 Install `java` for the Temporal Logic of Actions model checker.
 From the top of the repository, pass the model checker jar with `-Dtla2tools=/path/to/tla2tools.jar`.
 The checker command passes `-noGenerateSpecTE`.
+
+`formal/FollowList.lean` covers `followLists` in `src/main.zig`.
+`direct_agrees_with_scan` says the direct lookup of `.licensed-logs` agrees with the directory scan it replaces.
+`regular_list_is_found` says a regular `.licensed-logs` is found.
+`link_list_is_refused` says a symbolic link at that name is refused.
+`dir_list_is_refused` says a directory at that name is refused.
+`direct_calls_none` says each direct lookup calls statx and lists the directory zero times.
+`listing_calls_at_least` says the directory scan lists twice for each compressed file.
+`formal/FollowList-broken-link.lean` accepts a symbolic link as a list.
+Lean rejects that file.
+Lean rejects `link_list_is_refused` on that file.
+`formal/FollowList-broken-skip.lean` skips the list name.
+Lean rejects that file.
+`formal/FollowList-broken-dir.lean` accepts a directory as a list.
+Lean rejects `dir_list_is_refused` on that file.
+`formal/FollowList-broken-lists.lean` lists the directory once for each compressed file.
+One compressed file has listing count 1.
+Lean rejects `direct_calls_none` on that file.
+`formal/FollowList-broken-calls.lean` drops the two listings of each compressed file.
+One compressed file has listing count 0.
+Lean rejects `listing_calls_at_least` on that file.
+`formal/FollowList.tla` covers `followLists` in `src/main.zig`.
+`NoListing` says the lookup listing count stays 0.
+`OnlyRegularList` says only a regular `.licensed-logs` is taken.
+`NoOpenOfOther` says the opened name is regular, or a symbolic link when `FollowLink` is true.
+An absent name stays closed.
+`missing_name_stays_closed` says an absent name, a symbolic link and a directory stay closed.
+`formal/FollowList-broken-absent.lean` opens an absent name.
+Lean rejects `missing_name_stays_closed` on that file.
+`regular_name_is_opened` says a regular name is opened.
+`formal/FollowList-broken-closed.lean` leaves every name closed.
+Lean rejects `regular_name_is_opened` on that file.
+`TypeOK` says the lookup keeps its phase among lookup, open and done.
+The directory bound is three names.
+The good model has 208 generated states, 144 distinct states, and a depth of 3.
+`formal/FollowList-broken-link.cfg` follows a symbolic link.
+The model checker on that config rejects `OnlyRegularList` at state 3.
+That state has `found = "regular"` while the name is a symbolic link.
+The depth of that search is 3.
+`formal/FollowList-broken-scan.cfg` lists the directory.
+The model checker on that config rejects `NoListing` at state 2.
+That state has `listings = 1`.
+The depth of that search is 2.
+`formal/FollowList-broken-type.cfg` sets `BadType` to true.
+The model checker on that config rejects `TypeOK` at state 2.
+That state has `pc = "bogus"`.
+The depth of that search is 2.
+`formal/FollowList-broken-absent.cfg` opens an absent name.
+The model checker on that config rejects `NoOpenOfOther` at state 3.
+That state has `opened = TRUE` and `found = "absent"`.
+The depth of that search is 3.
+
 The sync commit is develop `576354e6117e2425f5f4851508fba286372d3c38`.

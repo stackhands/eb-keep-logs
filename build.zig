@@ -174,7 +174,7 @@ pub fn build(b: *std.Build) void {
     lean_pin.has_side_effects = true;
     lean_pin.expectExitCode(0);
     formal.dependOn(&lean_pin.step);
-    const lean_good = [_][]const u8{ "FailuresPass.lean", "FailuresQuiet.lean", "OpenLogs.lean" };
+    const lean_good = [_][]const u8{ "FailuresPass.lean", "FailuresQuiet.lean", "OpenLogs.lean", "FollowList.lean" };
     for (lean_good) |file| {
         const run = b.addSystemCommand(&.{ "lean", file });
         run.setCwd(b.path("formal"));
@@ -197,6 +197,13 @@ pub fn build(b: *std.Build) void {
         .{ .file = "broken/OtherReadErrorStopsScan.lean", .match = "Tactic `decide` proved that the proposition" },
         .{ .file = "broken/GoneKeepsLater.lean", .match = "Tactic `decide` proved that the proposition" },
         .{ .file = "broken/FailedKeepsLater.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "FollowList-broken-link.lean", .match = "Tactic `rfl` failed" },
+        .{ .file = "FollowList-broken-skip.lean", .match = "Not a definitional equality" },
+        .{ .file = "FollowList-broken-dir.lean", .match = "Not a definitional equality" },
+        .{ .file = "FollowList-broken-lists.lean", .match = "Tactic `rfl` failed" },
+        .{ .file = "FollowList-broken-calls.lean", .match = "Tactic `rfl` failed" },
+        .{ .file = "FollowList-broken-absent.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "FollowList-broken-closed.lean", .match = "Tactic `decide` proved that the proposition" },
     };
     for (lean_broken) |item| {
         const run = b.addSystemCommand(&.{ "lean", item.file });
@@ -222,6 +229,11 @@ pub fn build(b: *std.Build) void {
         .{ .model = "formal/OpenLogs.tla", .cfg = "formal/OpenLogs-broken-writable.cfg", .meta = ".zig-cache/tlc-open-logs-writable", .code = 12, .expect = &.{ "Error: Invariant WritableIsRecorded is violated.", "State 7: <Vanish", "recorded = {}", "The depth of the complete state graph search is 7." } },
         .{ .model = "formal/OpenLogs.tla", .cfg = "formal/OpenLogs-broken-gone.cfg", .meta = ".zig-cache/tlc-open-logs-gone", .code = 12, .expect = &.{ "Error: Invariant ScanGoesOn is violated.", "State 7: <Vanish", "failed = TRUE", "The depth of the complete state graph search is 7." } },
         .{ .model = "formal/OpenLogs.tla", .cfg = "formal/OpenLogs-broken-abort.cfg", .meta = ".zig-cache/tlc-open-logs-abort", .code = 12, .expect = &.{ "Error: Invariant ScanGoesOn is violated.", "State 3: <Abort", "phase = \"done\"", "pi = 1", "failed = FALSE", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/FollowList.tla", .cfg = "formal/FollowList.cfg", .meta = ".zig-cache/tlc-follow", .code = 0, .expect = &.{ "Model checking completed. No error has been found.", "208 states generated, 144 distinct states found", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/FollowList.tla", .cfg = "formal/FollowList-broken-link.cfg", .meta = ".zig-cache/tlc-follow-link", .code = 12, .expect = &.{ "Error: Invariant OnlyRegularList is violated.", "State 3: <Open", "found = \"regular\"", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/FollowList.tla", .cfg = "formal/FollowList-broken-scan.cfg", .meta = ".zig-cache/tlc-follow-scan", .code = 12, .expect = &.{ "Error: Invariant NoListing is violated.", "State 2: <Lookup", "listings = 1", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/FollowList.tla", .cfg = "formal/FollowList-broken-type.cfg", .meta = ".zig-cache/tlc-follow-type", .code = 12, .expect = &.{ "Error: Invariant TypeOK is violated.", "State 2: <Lookup", "pc = \"bogus\"", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/FollowList.tla", .cfg = "formal/FollowList-broken-absent.cfg", .meta = ".zig-cache/tlc-follow-absent", .code = 12, .expect = &.{ "Error: Invariant NoOpenOfOther is violated.", "State 3: <Open", "opened = TRUE", "found = \"absent\"", "The depth of the complete state graph search is 3." } },
     };
     for (tla_runs) |item| {
         const run = b.addSystemCommand(&.{

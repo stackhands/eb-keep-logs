@@ -1801,31 +1801,25 @@ fn previewTree(c: Ctx, arena: Allocator, dir: fsx.fd_t, paths: *std.ArrayList([]
 /// its directory synced, as copyDurable does, so a reader or a crash
 /// finds one list or the other.
 fn followLists(c: Ctx, dir: fsx.fd_t, renames: *const Renames) void {
-    var dir_buf: [dir_buf_len]u8 align(8) = undefined;
-    var it = fsx.DirIter.initBorrowed(dir, &dir_buf);
-    defer it.deinit(c.gpa);
-    while (it.next() catch return) |e| {
-        if (!std.mem.eql(u8, e.name, logs.licensed_list)) continue;
-        const t = cachedKind(dir, e) catch continue;
-        if (t != fsx.DT.REG) continue;
-        const fd = fsx.openReadOnlyNoAtime(dir, e.name, false) catch continue;
-        defer sys.close(fd);
-        const st = fsx.fstat(fd) catch continue;
-        if (!st.isReg()) continue;
-        const text = fsx.readAll(c.gpa, fd, 64 << 20) catch |err| {
-            warn("cannot read a {s}: {t}", .{ logs.licensed_list, err });
-            continue;
-        };
-        defer c.gpa.free(text);
-        fsx.adviseDontNeed(fd);
-        const new = (logs.renameInList(c.gpa, text, renames) catch continue) orelse continue;
-        defer c.gpa.free(new);
-        fsx.replaceContents(c.gpa, dir, e.name, new) catch |err| {
-            warn("cannot update a {s}: {t}", .{ logs.licensed_list, err });
-            continue;
-        };
-        sys.fsync(dir) catch warn("cannot sync a {s}: {s}", .{ logs.licensed_list, errnoName(sys.last_errno) });
-    }
+    const list_st = fsx.statAtFlags(dir, logs.licensed_list, stat_nofollow_cached, fsx.meta_statx_mask) catch return;
+    if (!list_st.isReg()) return;
+    const fd = fsx.openReadOnlyNoAtime(dir, logs.licensed_list, false) catch return;
+    defer sys.close(fd);
+    const st = fsx.fstat(fd) catch return;
+    if (!st.isReg()) return;
+    const text = fsx.readAll(c.gpa, fd, 64 << 20) catch |err| {
+        warn("cannot read a {s}: {t}", .{ logs.licensed_list, err });
+        return;
+    };
+    defer c.gpa.free(text);
+    fsx.adviseDontNeed(fd);
+    const new = (logs.renameInList(c.gpa, text, renames) catch return) orelse return;
+    defer c.gpa.free(new);
+    fsx.replaceContents(c.gpa, dir, logs.licensed_list, new) catch |err| {
+        warn("cannot update a {s}: {t}", .{ logs.licensed_list, err });
+        return;
+    };
+    sys.fsync(dir) catch warn("cannot sync a {s}: {s}", .{ logs.licensed_list, errnoName(sys.last_errno) });
 }
 
 /// The runs directly under `root` that this rotate writes into: the run
@@ -2939,6 +2933,62 @@ const walk_tests = struct {
         }
     };
 
+    const DirReads = struct {
+        seen: usize = 0,
+
+        fn call(r: *DirReads, pid: linux.pid_t, d: *const linux.SECCOMP.data) linux.E {
+            var link_buf: [64]u8 = undefined;
+            const link = std.fmt.bufPrintSentinel(&link_buf, "/proc/{d}/fd/{d}", .{ pid, d.arg0 }, 0) catch return .SUCCESS;
+            var path_buf: [sys.path_max]u8 = undefined;
+            const n = linux.readlink(link.ptr, &path_buf, path_buf.len);
+            if (linux.errno(n) != .SUCCESS or !std.mem.endsWith(u8, path_buf[0..n], "/wide")) return .SUCCESS;
+            r.seen += 1;
+            return .SUCCESS;
+        }
+    };
+
+    fn listingCount(gpa: Allocator, files: usize, label: []const u8) !usize {
+        const base = try testDir(gpa, label);
+        defer gpa.free(base);
+        defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
+        const top = try fsx.openDir(fsx.cwd, base, false);
+        defer sys.close(top);
+        const wide = try makeDir(top, "wide");
+        defer sys.close(wide);
+        var nb: [32]u8 = undefined;
+        for (0..files) |i| {
+            const name = try std.fmt.bufPrint(&nb, "f{d}.log", .{i});
+            try makeLog(wide, name);
+        }
+        const warnings = try sys.openat(top, "warnings", .{ .ACCMODE = .RDWR, .CREAT = true, .EXCL = true, .NOFOLLOW = true }, 0o600);
+        defer sys.close(warnings);
+        const child = try Child.start(.getdents64, null, CompressOnly{ .root = wide, .warnings = warnings });
+        var reads: DirReads = .{};
+        const raw = child.finish(&reads) orelse return error.TestUnexpectedResult;
+        try std.testing.expect(linux.W.IFEXITED(raw));
+        try std.testing.expectEqual(@as(u8, @intCast(files)), linux.W.EXITSTATUS(raw));
+        for (0..files) |i| {
+            const name = try std.fmt.bufPrint(&nb, "f{d}.log.gz", .{i});
+            try std.testing.expect((try fsx.statAt(wide, name, false)).isReg());
+        }
+        return reads.seen;
+    }
+
+    test "compressing a wide directory reads that directory only on its walks" {
+        const gpa = std.testing.allocator;
+        const seen = try listingCount(gpa, 24, "wide");
+        try std.testing.expectEqual(@as(usize, 4), seen);
+    }
+
+    test "directory listings stay flat when the compressed file count grows" {
+        const gpa = std.testing.allocator;
+        const narrow = try listingCount(gpa, 17, "wide-17");
+        const wide = try listingCount(gpa, 41, "wide-41");
+        try std.testing.expectEqual(narrow, wide);
+        try std.testing.expectEqual(@as(usize, 4), wide);
+        try std.testing.expect(wide < 17);
+    }
+
     /// At the child's first fsync, its archive's own, compresses `a.log`
     /// in the test's own process, as another rotate would, and then fails
     /// the child's fsync with EIO.
@@ -3181,6 +3231,51 @@ test "rotate rewrites a .licensed-logs that names a log under another directory"
     try std.testing.expectEqualStrings(want_later, got_later);
     try std.testing.expectError(error.NotFound, fsx.statAt(nested, "easybuild-Example-1.0.log", false));
     try std.testing.expect((try fsx.statAt(nested, "easybuild-Example-1.0.log.gz", false)).isReg());
+}
+
+test "followLists rewrites only a regular .licensed-logs beside the log" {
+    const gpa = std.testing.allocator;
+    const base = try testDir(gpa, "follow");
+    defer gpa.free(base);
+    defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
+    const dir = try fsx.openDir(fsx.cwd, base, false);
+    defer sys.close(dir);
+    var env_map = std.process.Environ.Map.init(gpa);
+    defer env_map.deinit();
+    var threaded = std.Io.Threaded.init(gpa, .{});
+    defer threaded.deinit();
+    const ctx: Ctx = .{ .gpa = gpa, .io = threaded.io(), .env = &env_map, .envp = undefined };
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    var renames: Renames = .empty;
+    try renames.put(arena_state.allocator(), "/r/a.log", "/r/a.log.gz");
+
+    followLists(ctx, dir, &renames);
+    try std.testing.expectError(error.NotFound, fsx.statAt(dir, logs.licensed_list, false));
+
+    const list = try sys.openat(dir, logs.licensed_list, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .NOFOLLOW = true }, 0o640);
+    try sys.writeAll(list, "/r/a.log\nkeep-me\n");
+    sys.close(list);
+    followLists(ctx, dir, &renames);
+    const got = try readWhole(gpa, dir, logs.licensed_list);
+    defer gpa.free(got);
+    try std.testing.expectEqualStrings("/r/a.log.gz\nkeep-me\n", got);
+    try sys.unlinkat(dir, logs.licensed_list, 0);
+
+    const victim = try sys.openat(dir, "victim", .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .NOFOLLOW = true }, 0o600);
+    try sys.writeAll(victim, "/r/a.log\n");
+    sys.close(victim);
+    try std.testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.symlinkat("victim", dir, logs.licensed_list)));
+    followLists(ctx, dir, &renames);
+    const left = try readWhole(gpa, dir, "victim");
+    defer gpa.free(left);
+    try std.testing.expectEqualStrings("/r/a.log\n", left);
+    try std.testing.expect((try fsx.statAt(dir, logs.licensed_list, false)).isLink());
+    try sys.unlinkat(dir, logs.licensed_list, 0);
+
+    try mkdirAt(dir, logs.licensed_list);
+    followLists(ctx, dir, &renames);
+    try std.testing.expect((try fsx.statAt(dir, logs.licensed_list, false)).isDir());
 }
 
 test "a failed copy does not replace a log already kept" {
