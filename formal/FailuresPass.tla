@@ -1,4 +1,5 @@
 ---- MODULE FailuresPass ----
+\* Models FailuresScan.walk and emitFailures in src/why.zig.
 EXTENDS Naturals
 
 CONSTANTS Builds, KeepList, DropPrint, PrintEarly

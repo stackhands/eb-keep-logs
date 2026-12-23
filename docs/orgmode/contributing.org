@@ -34,6 +34,18 @@ zig build test
 This runs the unit tests, the command-line suites such as =tests/test_eb_keep_logs.sh= against the binary, and =tests/test_cases.sh=, which compares the binary's output on fixed invocations with the files under =tests/golden/cases=.
 A change that alters one of those outputs on purpose rewrites them with =RECORD=1 TOOL_BIN=zig-out/bin/eb-keep-logs bash tests/test_cases.sh=; the diff of =tests/golden= shows what changed.
 
+=zig build formal= checks the Lean 4 proofs and the Temporal Logic of Actions models in =formal/=.
+Install =elan= so that =lean= is on =PATH=.
+=formal/lean-toolchain= pins =leanprover/lean4:v4.34.1=.
+=elan= reads that pin from =formal/=.
+The first Lean run needs the network to fetch that pin.
+Install =java= for the Temporal Logic of Actions model checker.
+From the top of the repository, pass the model checker jar with =-Dtla2tools=/path/to/tla2tools.jar=:
+
+#+begin_src bash
+zig build formal -Dtla2tools=/path/to/tla2tools.jar
+#+end_src
+
 ** The log corpus
 
 =tests/fixtures/build-logs/= is the log tree of real EasyBuild 5.4.2 builds on top of EESSI 2025.06, laid out as eb-pipeline lays out its runs, =RUN/TARGET/NAME.stdout.log=, with what =eb-keep-logs failed= kept beside each failed build.

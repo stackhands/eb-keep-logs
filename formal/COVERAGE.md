@@ -32,3 +32,73 @@ Lean must reject that file.
 `formal/FailuresQuiet-broken.cfg` shares one quiet state across scans.
 The model checker on that config must reject `OwnQuiet`.
 Each broken model-checker run stops at state 2.
+
+`formal/OpenLogs.lean` checks `scanWritten` in `src/main.zig`.
+A descriptor mode is open for writing only when bit 128 is set.
+A read-only descriptor stays out of the recorded runs.
+Two writable descriptors of one run record that run once.
+`livePair` says the scratch of the current process entry and the current descriptor entry holds at most two names.
+`formal/broken/ReadOnlyStaysOut.lean` records a read-only descriptor.
+Lean rejects that recording.
+`formal/broken/OneName.lean` adds a third scratch slot.
+A scratch with every slot holding a name has live count 3.
+Lean rejects `livePair` on that file.
+`formal/broken/ReadOnlyMode.lean` treats every mode as open for writing.
+Lean rejects `readOnlyStaysOut` on that file.
+`formal/broken/WritableIsNoted.lean` treats every mode as read-only.
+Lean rejects `writableIsNoted` on that file.
+`formal/broken/ScanRecordsOnce.lean` records a writable run again.
+Lean rejects `scanRecordsOnce` on that file.
+`goneProcessKeepsScan` says a vanished descriptor directory leaves the scan going.
+`otherReadErrorStopsScan` says every other descriptor-directory read error stops the scan.
+`formal/broken/GoneProcessKeepsScan.lean` stops the scan when that directory vanishes.
+Lean rejects `goneProcessKeepsScan` on that file.
+`formal/broken/OtherReadErrorStopsScan.lean` continues the scan after another read error.
+Lean rejects `otherReadErrorStopsScan` on that file.
+`formal/OpenLogs.tla` checks the same scan.
+The model has two processes and two descriptors on each process.
+`ReadOnlyStaysOut` says run `s` stays out of the recorded set.
+`WritableIsRecorded` says run `r` is recorded when the scan is done.
+`LivePair` says the scratch holds at most those two entries.
+`ScanGoesOn` says `failed` stays false.
+`ScanGoesOn` says a finished scan has moved past the last process.
+A vanished descriptor directory of the second process leaves that scan going.
+`AbortScan` is a break in the condition of the descriptor loop.
+That break leaves the process loop while the scan still returns.
+`goneKeepsLaterRuns` says a vanished descriptor directory keeps the runs read afterwards.
+`failedDropsLaterRuns` says another read error drops those runs.
+`formal/broken/GoneKeepsLater.lean` drops the runs that follow a vanished directory.
+Lean rejects `goneKeepsLaterRuns` on that file.
+`formal/broken/FailedKeepsLater.lean` keeps the runs that follow another read error.
+Lean rejects `failedDropsLaterRuns` on that file.
+`formal/OpenLogs.cfg` sets `KeepNames`, `RecordReadOnly`, `DropWritable`, `FailGone` and `AbortScan` to false.
+The good model has 13 generated states, 9 distinct states, and a depth of 8.
+`formal/OpenLogs-broken.cfg` sets `RecordReadOnly` to true.
+The model checker reports a violation of `ReadOnlyStaysOut` at state 4.
+That state holds `"r"` and `"s"` in `recorded` with `retained = 2`.
+The depth of that search is 4.
+`formal/OpenLogs-broken-names.cfg` sets `KeepNames` to true.
+The model checker reports a violation of `LivePair` at state 4.
+That state is `retained = 3` with `recorded = {"r"}`.
+The depth of that search is 4.
+`formal/OpenLogs-broken-writable.cfg` sets `DropWritable` to true.
+The model checker on that config rejects `WritableIsRecorded` at state 7.
+That state is `recorded = {}` when the scan is done.
+The depth of that search is 7.
+`formal/OpenLogs-broken-gone.cfg` sets `FailGone` to true.
+The model checker on that config rejects `ScanGoesOn` at state 7.
+That state is `failed = TRUE` when the second process vanishes.
+The depth of that search is 7.
+`formal/OpenLogs-broken-abort.cfg` sets `AbortScan` to true.
+The model checker on that config rejects `ScanGoesOn` at state 3.
+That state is `<Abort`, with `phase = "done"`, `pi = 1` and `failed = FALSE`.
+The depth of that search is 3.
+`zig build formal` runs the Lean 4 checks and the Temporal Logic of Actions checks.
+Install `elan` so that `lean` is on `PATH`.
+`formal/lean-toolchain` pins `leanprover/lean4:v4.34.1`.
+`elan` reads that pin from `formal/`.
+The first Lean run needs the network to fetch that pin.
+Install `java` for the Temporal Logic of Actions model checker.
+From the top of the repository, pass the model checker jar with `-Dtla2tools=/path/to/tla2tools.jar`.
+The checker command passes `-noGenerateSpecTE`.
+The sync commit is develop `576354e6117e2425f5f4851508fba286372d3c38`.

@@ -1,3 +1,7 @@
+/-
+  Data invariants for MeasureFailures.one in src/why.zig.
+-/
+
 def measureWidth (width seen : Nat) : Nat :=
   Nat.max width seen
 

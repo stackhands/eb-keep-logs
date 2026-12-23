@@ -1849,16 +1849,66 @@ fn ownRuns(c: Ctx, arena: Allocator, root: fsx.fd_t) (fsx.Error || Allocator.Err
     return names.items;
 }
 
+fn runComponent(root: []const u8, path: []const u8) ?[]const u8 {
+    if (path.len <= root.len + 1 or !std.mem.startsWith(u8, path, root) or path[root.len] != '/') return null;
+    const rest = path[root.len + 1 ..];
+    return rest[0 .. std.mem.findScalar(u8, rest, '/') orelse rest.len];
+}
+
 /// Add the name of the directory directly under `root` that holds `path`.
 fn addRunOf(arena: Allocator, names: *std.ArrayList([]const u8), root: []const u8, path: []const u8) Allocator.Error!void {
-    if (path.len <= root.len + 1 or !std.mem.startsWith(u8, path, root) or path[root.len] != '/') return;
-    const rest = path[root.len + 1 ..];
-    const name = rest[0 .. std.mem.findScalar(u8, rest, '/') orelse rest.len];
+    const name = runComponent(root, path) orelse return;
     try names.append(arena, try arena.dupe(u8, name));
 }
 
 fn contains(names: []const []const u8, name: []const u8) bool {
     for (names) |n| if (std.mem.eql(u8, n, name)) return true;
+    return false;
+}
+
+fn scanWritten(
+    gpa: Allocator,
+    arena: Allocator,
+    procfs: []const u8,
+    root: fsx.fd_t,
+    names: ?*std.ArrayList([]const u8),
+    stop: ?[]const u8,
+) (fsx.Error || Allocator.Error)!bool {
+    var rb: [sys.path_max]u8 = undefined;
+    const real = try fsx.realpathFd(root, &rb);
+    var here_buf: [sys.path_max]u8 = undefined;
+    const here_raw = if (std.mem.eql(u8, real, "/")) "" else real;
+    @memcpy(here_buf[0..here_raw.len], here_raw);
+    const here = here_buf[0..here_raw.len];
+    const pd = try fsx.openDir(fsx.cwd, procfs, false);
+    defer sys.close(pd);
+    var proc_buf: [dir_buf_len]u8 align(8) = undefined;
+    var fd_buf: [dir_buf_len]u8 align(8) = undefined;
+    var it = fsx.DirIter.initBorrowed(pd, &proc_buf);
+    defer it.deinit(gpa);
+    while (try it.next()) |p| {
+        if (!allDigits(p.name)) continue;
+        var rel_buf: [linux.NAME_MAX + "/fd".len]u8 = undefined;
+        const fd_dir = std.fmt.bufPrint(&rel_buf, "{s}/fd", .{p.name}) catch continue;
+        const fds = fsx.openDir(pd, fd_dir, false) catch continue;
+        defer sys.close(fds);
+        var fit = fsx.DirIter.initBorrowed(fds, &fd_buf);
+        defer fit.deinit(gpa);
+        // A break in the condition of this loop would leave the process loop.
+        // getdents64 returns ENOENT after the task exits.
+        while (true) {
+            const f = fit.next() catch |err| switch (err) {
+                error.NotFound => break,
+                else => return err,
+            } orelse break;
+            const st = fsx.statAtFlags(fds, f.name, stat_nofollow_cached, fsx.meta_statx_mask) catch continue;
+            if (st.mode & 0o200 == 0) continue;
+            const path = readLinkAt(fds, f.name, &rb) catch continue;
+            const name = runComponent(here, path) orelse continue;
+            if (stop) |s| if (std.mem.eql(u8, name, s)) return true;
+            if (names) |list| if (!contains(list.items, name)) try addRunOf(arena, list, here, path);
+        }
+    }
     return false;
 }
 
@@ -1869,58 +1919,7 @@ fn contains(names: []const []const u8, name: []const u8) bool {
 /// since, the link names the path it had, with " (deleted)" added.
 fn writtenRuns(gpa: Allocator, arena: Allocator, procfs: []const u8, root: fsx.fd_t) (fsx.Error || Allocator.Error)![]const []const u8 {
     var names: std.ArrayList([]const u8) = .empty;
-    var rb: [sys.path_max]u8 = undefined;
-    const real = try fsx.realpathFd(root, &rb);
-    const here = try arena.dupe(u8, if (std.mem.eql(u8, real, "/")) "" else real);
-    const pd = try fsx.openDir(fsx.cwd, procfs, false);
-    defer sys.close(pd);
-    var dir_buf: [dir_buf_len]u8 align(8) = undefined;
-    var pids: std.ArrayList([]u8) = .empty;
-    defer {
-        for (pids.items) |p| gpa.free(p);
-        pids.deinit(gpa);
-    }
-    {
-        var it = fsx.DirIter.initBorrowed(pd, &dir_buf);
-        defer it.deinit(gpa);
-        while (try it.next()) |p| {
-            if (!allDigits(p.name)) continue;
-            const copy = try gpa.dupe(u8, p.name);
-            pids.append(gpa, copy) catch |err| {
-                gpa.free(copy);
-                return err;
-            };
-        }
-    }
-    for (pids.items) |pid| {
-        var fb: [32]u8 = undefined;
-        const fd_dir = std.fmt.bufPrint(&fb, "{s}/fd", .{pid}) catch continue;
-        const fds = fsx.openDir(pd, fd_dir, false) catch continue;
-        defer sys.close(fds);
-        var ents: std.ArrayList(DirEnt) = .empty;
-        defer {
-            for (ents.items) |item| gpa.free(item.name);
-            ents.deinit(gpa);
-        }
-        {
-            var fit = fsx.DirIter.initBorrowed(fds, &dir_buf);
-            defer fit.deinit(gpa);
-            while (try fit.next()) |f| {
-                const copy = try gpa.dupe(u8, f.name);
-                ents.append(gpa, .{ .name = copy, .ino = f.ino }) catch |err| {
-                    gpa.free(copy);
-                    return err;
-                };
-            }
-        }
-        std.mem.sort(DirEnt, ents.items, {}, lessIno);
-        for (ents.items) |f| {
-            const st = fsx.statAtFlags(fds, f.name, stat_nofollow_cached, fsx.meta_statx_mask) catch continue;
-            if (st.mode & 0o200 == 0) continue;
-            const path = readLinkAt(fds, f.name, &rb) catch continue;
-            try addRunOf(arena, &names, here, path);
-        }
-    }
+    _ = try scanWritten(gpa, arena, procfs, root, &names, null);
     return names.items;
 }
 
@@ -1929,8 +1928,7 @@ fn writtenRuns(gpa: Allocator, arena: Allocator, procfs: []const u8, root: fsx.f
 fn runBusy(c: Ctx, arena: Allocator, root: fsx.fd_t, run: []const u8) (fsx.Error || Allocator.Error)!bool {
     const own = try ownRuns(c, arena, root);
     if (contains(own, run)) return true;
-    const written = try writtenRuns(c.gpa, arena, "/proc", root);
-    return contains(written, run);
+    return scanWritten(c.gpa, arena, "/proc", root, null, run);
 }
 
 /// The target of the symbolic link `name` in `dir`.
@@ -2986,6 +2984,137 @@ const walk_tests = struct {
         try std.testing.expect(std.mem.indexOf(u8, said, "cannot compress") != null);
         try std.testing.expect(std.mem.indexOf(u8, said, "cannot sync") == null);
     }
+
+    const GoneFirst = struct {
+        which: u8 = 0,
+        later: usize = 0,
+
+        fn call(self: *GoneFirst, pid: linux.pid_t, d: *const linux.SECCOMP.data) linux.E {
+            var link_buf: [64]u8 = undefined;
+            const link = std.fmt.bufPrintSentinel(&link_buf, "/proc/{d}/fd/{d}", .{ pid, d.arg0 }, 0) catch return .SUCCESS;
+            var path_buf: [sys.path_max]u8 = undefined;
+            const n = linux.readlink(link.ptr, &path_buf, path_buf.len);
+            if (linux.errno(n) != .SUCCESS) return .SUCCESS;
+            const id: u8 = if (std.mem.endsWith(u8, path_buf[0..n], "/11/fd")) 11 else if (std.mem.endsWith(u8, path_buf[0..n], "/22/fd")) 22 else 0;
+            if (id == 0) return .SUCCESS;
+            if (self.which == 0) self.which = id;
+            if (id == self.which) return .NOENT;
+            self.later += 1;
+            return .SUCCESS;
+        }
+    };
+
+    /// `getdents64` returns `ENOENT` when `pid/fd` has gone, and another
+    /// errno when the read itself fails.
+    const FdErrno = struct {
+        suffix: []const u8,
+        err: linux.E,
+
+        fn call(self: *FdErrno, pid: linux.pid_t, d: *const linux.SECCOMP.data) linux.E {
+            var link_buf: [64]u8 = undefined;
+            const link = std.fmt.bufPrintSentinel(&link_buf, "/proc/{d}/fd/{d}", .{ pid, d.arg0 }, 0) catch return .SUCCESS;
+            var path_buf: [sys.path_max]u8 = undefined;
+            const n = linux.readlink(link.ptr, &path_buf, path_buf.len);
+            if (linux.errno(n) != .SUCCESS or !std.mem.endsWith(u8, path_buf[0..n], self.suffix)) return .SUCCESS;
+            return self.err;
+        }
+    };
+
+    const ScanReport = struct {
+        procfs: []const u8,
+        root: fsx.fd_t,
+        report: fsx.fd_t,
+
+        fn run(s: ScanReport) u8 {
+            const page = std.heap.page_allocator;
+            var arena_state = std.heap.ArenaAllocator.init(page);
+            defer arena_state.deinit();
+            const names = writtenRuns(page, arena_state.allocator(), s.procfs, s.root) catch {
+                const msg = "error\n";
+                _ = linux.write(s.report, msg, msg.len);
+                return 1;
+            };
+            var buf: [256]u8 = undefined;
+            var used: usize = 0;
+            for (names) |name| {
+                if (used + name.len + 1 > buf.len) return 3;
+                @memcpy(buf[used..][0..name.len], name);
+                used += name.len;
+                buf[used] = '\n';
+                used += 1;
+            }
+            if (used != 0) _ = linux.write(s.report, &buf, used);
+            return 0;
+        }
+    };
+
+    test "a vanished descriptor directory ends only that process" {
+        const gpa = std.testing.allocator;
+        const base = try testDir(gpa, "vanished-fd");
+        defer gpa.free(base);
+        defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
+        const root = try fsx.openDir(fsx.cwd, base, false);
+        defer sys.close(root);
+        const gone_dir = try makeDir(root, "run-gone");
+        defer sys.close(gone_dir);
+        const kept_dir = try makeDir(root, "run-kept");
+        defer sys.close(kept_dir);
+        try makeLog(gone_dir, "a.log");
+        try makeLog(kept_dir, "b.log");
+        var real_buf: [sys.path_max]u8 = undefined;
+        const real = try fsx.realpathFd(root, &real_buf);
+        const procfs = try std.fmt.allocPrint(gpa, "{s}/proc", .{base});
+        defer gpa.free(procfs);
+        try common.atomic.makedirs(procfs);
+        const proc_fd = try fsx.openDir(fsx.cwd, procfs, false);
+        defer sys.close(proc_fd);
+        const p11 = try makeDir(proc_fd, "11");
+        defer sys.close(p11);
+        const p22 = try makeDir(proc_fd, "22");
+        defer sys.close(p22);
+        const fd11 = try makeDir(p11, "fd");
+        defer sys.close(fd11);
+        const fd22 = try makeDir(p22, "fd");
+        defer sys.close(fd22);
+        var path_buf: [sys.path_max + 64]u8 = undefined;
+        const gone_target = std.fmt.bufPrint(&path_buf, "{s}/run-gone/a.log", .{real}) catch unreachable;
+        var gone_buf: [sys.path_max + 64]u8 = undefined;
+        @memcpy(gone_buf[0..gone_target.len], gone_target);
+        try linkAt(fd11, "0", gone_buf[0..gone_target.len]);
+        const kept_target = std.fmt.bufPrint(&path_buf, "{s}/run-kept/b.log", .{real}) catch unreachable;
+        var kept_buf: [sys.path_max + 64]u8 = undefined;
+        @memcpy(kept_buf[0..kept_target.len], kept_target);
+        try linkAt(fd22, "0", kept_buf[0..kept_target.len]);
+        const report = try sys.openat(root, "report", .{ .ACCMODE = .RDWR, .CREAT = true, .EXCL = true, .NOFOLLOW = true }, 0o600);
+        defer sys.close(report);
+
+        const vanished = try Child.start(.getdents64, null, ScanReport{ .procfs = procfs, .root = root, .report = report });
+        var gone_answer: GoneFirst = .{};
+        const gone_raw = vanished.finish(&gone_answer) orelse return error.TestUnexpectedResult;
+        try std.testing.expect(linux.W.IFEXITED(gone_raw));
+        try std.testing.expectEqual(@as(u8, 0), linux.W.EXITSTATUS(gone_raw));
+        try std.testing.expect(gone_answer.later > 0);
+        try std.testing.expect(gone_answer.which == 11 or gone_answer.which == 22);
+        _ = linux.lseek(report, 0, linux.SEEK.SET);
+        const gone_text = try fsx.readAll(gpa, report, 1 << 12);
+        defer gpa.free(gone_text);
+        const kept_name = if (gone_answer.which == 11) "run-kept\n" else "run-gone\n";
+        const gone_name = if (gone_answer.which == 11) "run-gone\n" else "run-kept\n";
+        try std.testing.expect(std.mem.indexOf(u8, gone_text, kept_name) != null);
+        try std.testing.expect(std.mem.indexOf(u8, gone_text, gone_name) == null);
+
+        _ = linux.ftruncate(report, 0);
+        _ = linux.lseek(report, 0, linux.SEEK.SET);
+        const other = try Child.start(.getdents64, null, ScanReport{ .procfs = procfs, .root = root, .report = report });
+        var io_answer: FdErrno = .{ .suffix = "/11/fd", .err = .IO };
+        const io_raw = other.finish(&io_answer) orelse return error.TestUnexpectedResult;
+        try std.testing.expect(linux.W.IFEXITED(io_raw));
+        try std.testing.expectEqual(@as(u8, 1), linux.W.EXITSTATUS(io_raw));
+        _ = linux.lseek(report, 0, linux.SEEK.SET);
+        const io_text = try fsx.readAll(gpa, report, 1 << 12);
+        defer gpa.free(io_text);
+        try std.testing.expectEqualStrings("error\n", io_text);
+    }
 };
 
 fn mkdirAt(dir: fsx.fd_t, name: [:0]const u8) sys.Error!void {
@@ -3300,6 +3429,183 @@ test "writtenRuns: the runs a process has a file in open for writing" {
     try std.testing.expect(!contains(names, "20261001_120000"));
     try std.testing.expect(contains(names, "20261002_120000"));
     try std.testing.expectError(error.NotFound, writtenRuns(gpa, arena, "/nonexistent", root));
+}
+
+const AllocCount = struct {
+    parent: Allocator,
+    allocs: usize = 0,
+
+    const vtable: Allocator.VTable = .{
+        .alloc = alloc,
+        .resize = resize,
+        .remap = remap,
+        .free = free,
+    };
+
+    fn allocator(self: *AllocCount) Allocator {
+        return .{ .ptr = self, .vtable = &vtable };
+    }
+
+    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+        const self: *AllocCount = @ptrCast(@alignCast(ctx));
+        const p = self.parent.rawAlloc(len, alignment, ret_addr) orelse return null;
+        self.allocs += 1;
+        return p;
+    }
+
+    fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
+        const self: *AllocCount = @ptrCast(@alignCast(ctx));
+        return self.parent.rawResize(memory, alignment, new_len, ret_addr);
+    }
+
+    fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
+        const self: *AllocCount = @ptrCast(@alignCast(ctx));
+        return self.parent.rawRemap(memory, alignment, new_len, ret_addr);
+    }
+
+    fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
+        const self: *AllocCount = @ptrCast(@alignCast(ctx));
+        self.parent.rawFree(memory, alignment, ret_addr);
+    }
+};
+
+fn linkAt(dir: fsx.fd_t, name: [*:0]const u8, target: []const u8) !void {
+    var zb: [sys.path_max + 80:0]u8 = undefined;
+    const text = std.fmt.bufPrint(zb[0 .. zb.len - 1], "{s}", .{target}) catch return error.NameTooLong;
+    zb[text.len] = 0;
+    try std.testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.symlinkat(zb[0..text.len :0], dir, name)));
+}
+
+test "writtenRuns records each open run once" {
+    const parent = std.testing.allocator;
+    const base = try testDir(parent, "written-once");
+    defer parent.free(base);
+    defer fsx.deleteTree(parent, fsx.cwd, base) catch {};
+    const root = try fsx.openDir(fsx.cwd, base, false);
+    defer sys.close(root);
+    for ([_][:0]const u8{ "20261113_235000", "20261001_120000", "20261002_120000" }) |run|
+        _ = try sys.call(linux.mkdirat, .{ root, run.ptr, 0o755 });
+    var real_buf: [sys.path_max]u8 = undefined;
+    const real = try fsx.realpathFd(root, &real_buf);
+
+    const procfs = try std.fmt.allocPrint(parent, "{s}/proc", .{base});
+    defer parent.free(procfs);
+    try common.atomic.makedirs(procfs);
+    const proc_fd = try fsx.openDir(fsx.cwd, procfs, false);
+    defer sys.close(proc_fd);
+    _ = try sys.call(linux.mkdirat, .{ proc_fd, "11", 0o755 });
+    _ = try sys.call(linux.mkdirat, .{ proc_fd, "22", 0o755 });
+    _ = try sys.call(linux.mkdirat, .{ proc_fd, "self", 0o755 });
+    const p11 = try fsx.openDir(proc_fd, "11", false);
+    defer sys.close(p11);
+    const p22 = try fsx.openDir(proc_fd, "22", false);
+    defer sys.close(p22);
+    const self_dir = try fsx.openDir(proc_fd, "self", false);
+    defer sys.close(self_dir);
+    _ = try sys.call(linux.mkdirat, .{ p11, "fd", 0o755 });
+    _ = try sys.call(linux.mkdirat, .{ p22, "fd", 0o755 });
+    _ = try sys.call(linux.mkdirat, .{ self_dir, "fd", 0o755 });
+    const fd11 = try fsx.openDir(p11, "fd", false);
+    defer sys.close(fd11);
+    const fd22 = try fsx.openDir(p22, "fd", false);
+    defer sys.close(fd22);
+    const fd_self = try fsx.openDir(self_dir, "fd", false);
+    defer sys.close(fd_self);
+
+    var path_buf: [sys.path_max + 64]u8 = undefined;
+    const run1 = std.fmt.bufPrint(&path_buf, "{s}/20261113_235000/a.log", .{real}) catch unreachable;
+    var run1_buf: [sys.path_max + 64]u8 = undefined;
+    @memcpy(run1_buf[0..run1.len], run1);
+    const n_fds: usize = 64;
+    var i: usize = 0;
+    while (i < n_fds) : (i += 1) {
+        var name_raw: [16]u8 = undefined;
+        const text = std.fmt.bufPrint(&name_raw, "{d}", .{i}) catch unreachable;
+        var name_z: [16:0]u8 = undefined;
+        @memcpy(name_z[0..text.len], text);
+        name_z[text.len] = 0;
+        try linkAt(fd11, name_z[0..text.len :0], run1_buf[0..run1.len]);
+    }
+    const outside = std.fmt.bufPrint(&path_buf, "/outside/{s}/nope.log", .{base}) catch unreachable;
+    var outside_buf: [sys.path_max + 64]u8 = undefined;
+    @memcpy(outside_buf[0..outside.len], outside);
+    try linkAt(fd11, "out", outside_buf[0..outside.len]);
+    const closed = try sys.openat(fd11, "ro", .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true }, 0o444);
+    try sys.fchmod(closed, 0o444);
+    sys.close(closed);
+    const plain = try sys.openat(fd11, "rw", .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true }, 0o644);
+    sys.close(plain);
+    const run2 = std.fmt.bufPrint(&path_buf, "{s}/20261001_120000/c.log", .{real}) catch unreachable;
+    var run2_buf: [sys.path_max + 64]u8 = undefined;
+    @memcpy(run2_buf[0..run2.len], run2);
+    try linkAt(fd22, "1", run2_buf[0..run2.len]);
+    const run3 = std.fmt.bufPrint(&path_buf, "{s}/20261002_120000/d.log", .{real}) catch unreachable;
+    var run3_buf: [sys.path_max + 64]u8 = undefined;
+    @memcpy(run3_buf[0..run3.len], run3);
+    try linkAt(fd_self, "1", run3_buf[0..run3.len]);
+
+    var counter = AllocCount{ .parent = parent };
+    const gpa = counter.allocator();
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    try std.testing.expect(try scanWritten(gpa, arena, procfs, root, null, "20261113_235000"));
+    try std.testing.expect(!try scanWritten(gpa, arena, procfs, root, null, "20261002_120000"));
+    try std.testing.expectEqual(@as(usize, 0), counter.allocs);
+    const names = try writtenRuns(gpa, arena, procfs, root);
+    try std.testing.expectEqual(@as(usize, 2), names.len);
+    try std.testing.expect(contains(names, "20261113_235000"));
+    try std.testing.expect(contains(names, "20261001_120000"));
+    try std.testing.expect(!contains(names, "20261002_120000"));
+    try std.testing.expect(counter.allocs < n_fds);
+    try std.testing.expect(counter.allocs < 8);
+}
+
+test "parent allocations stay flat as writable descriptors grow" {
+    const parent = std.testing.allocator;
+    const base = try testDir(parent, "written-measure");
+    defer parent.free(base);
+    defer fsx.deleteTree(parent, fsx.cwd, base) catch {};
+    const root = try fsx.openDir(fsx.cwd, base, false);
+    defer sys.close(root);
+    for ([_][:0]const u8{ "20261223_180001", "20261223_180002", "20261223_180003" }) |run|
+        _ = try sys.call(linux.mkdirat, .{ root, run.ptr, 0o755 });
+    const writing = try sys.openat(root, "20261223_180001/a.log", .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o644);
+    defer sys.close(writing);
+    const also = try sys.openat(root, "20261223_180002/b.log", .{ .ACCMODE = .WRONLY, .CREAT = true }, 0o644);
+    defer sys.close(also);
+    const reading = try sys.openat(root, "20261223_180003/c.log", .{ .CREAT = true }, 0o644);
+    defer sys.close(reading);
+
+    var held: [192]fsx.fd_t = undefined;
+    var opened: usize = 0;
+    defer {
+        var j: usize = 0;
+        while (j < opened) : (j += 1) sys.close(held[j]);
+    }
+
+    var previous: ?usize = null;
+    for ([_]usize{ 96, 192 }) |width| {
+        while (opened < width) : (opened += 1) {
+            held[opened] = try sys.openat(root, "20261223_180001/a.log", .{ .ACCMODE = .WRONLY }, 0);
+        }
+        var counter = AllocCount{ .parent = parent };
+        const gpa = counter.allocator();
+        var arena_state = std.heap.ArenaAllocator.init(gpa);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        try std.testing.expect(try scanWritten(gpa, arena, "/proc", root, null, "20261223_180001"));
+        const stop_allocs = counter.allocs;
+        const names = try writtenRuns(gpa, arena, "/proc", root);
+        try std.testing.expectEqual(@as(usize, 0), stop_allocs);
+        try std.testing.expect(counter.allocs < 8);
+        try std.testing.expectEqual(@as(usize, 2), names.len);
+        try std.testing.expect(contains(names, "20261223_180001"));
+        try std.testing.expect(contains(names, "20261223_180002"));
+        try std.testing.expect(!contains(names, "20261223_180003"));
+        if (previous) |seen| try std.testing.expectEqual(seen, counter.allocs);
+        previous = counter.allocs;
+    }
 }
 
 test "parseSeconds" {

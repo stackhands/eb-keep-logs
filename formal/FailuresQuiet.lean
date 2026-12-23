@@ -1,3 +1,7 @@
+/-
+  Data invariants for FailuresScan.walk in src/why.zig.
+-/
+
 def namesPath (quiet : Bool) : Bool :=
   !quiet
 

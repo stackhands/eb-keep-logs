@@ -174,7 +174,7 @@ pub fn build(b: *std.Build) void {
     lean_pin.has_side_effects = true;
     lean_pin.expectExitCode(0);
     formal.dependOn(&lean_pin.step);
-    const lean_good = [_][]const u8{ "FailuresPass.lean", "FailuresQuiet.lean" };
+    const lean_good = [_][]const u8{ "FailuresPass.lean", "FailuresQuiet.lean", "OpenLogs.lean" };
     for (lean_good) |file| {
         const run = b.addSystemCommand(&.{ "lean", file });
         run.setCwd(b.path("formal"));
@@ -182,18 +182,28 @@ pub fn build(b: *std.Build) void {
         run.step.dependOn(&lean_pin.step);
         formal.dependOn(&run.step);
     }
-    const lean_broken = [_][]const u8{
-        "FailuresPass-broken-width-previous.lean",
-        "FailuresPass-broken-width-seen.lean",
-        "FailuresPass-broken-failed.lean",
-        "FailuresPass-broken-list.lean",
-        "FailuresQuiet-broken.lean",
+    const lean_broken = [_]struct { file: []const u8, match: ?[]const u8 }{
+        .{ .file = "FailuresPass-broken-width-previous.lean", .match = null },
+        .{ .file = "FailuresPass-broken-width-seen.lean", .match = null },
+        .{ .file = "FailuresPass-broken-failed.lean", .match = null },
+        .{ .file = "FailuresPass-broken-list.lean", .match = null },
+        .{ .file = "FailuresQuiet-broken.lean", .match = null },
+        .{ .file = "broken/ReadOnlyStaysOut.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "broken/OneName.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "broken/ReadOnlyMode.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "broken/WritableIsNoted.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "broken/ScanRecordsOnce.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "broken/GoneProcessKeepsScan.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "broken/OtherReadErrorStopsScan.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "broken/GoneKeepsLater.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "broken/FailedKeepsLater.lean", .match = "Tactic `decide` proved that the proposition" },
     };
-    for (lean_broken) |file| {
-        const run = b.addSystemCommand(&.{ "lean", file });
+    for (lean_broken) |item| {
+        const run = b.addSystemCommand(&.{ "lean", item.file });
         run.setCwd(b.path("formal"));
         run.has_side_effects = true;
         run.expectExitCode(1);
+        if (item.match) |text| run.expectStdOutMatch(text);
         run.step.dependOn(&lean_pin.step);
         formal.dependOn(&run.step);
     }
@@ -205,6 +215,13 @@ pub fn build(b: *std.Build) void {
         .{ .model = "formal/FailuresPass.tla", .cfg = "formal/FailuresPass-broken-order.cfg", .meta = ".zig-cache/tlc-broken-order", .code = 12, .expect = &.{ "Error: Invariant MeasureBeforePrint is violated.", "State 2: <StartPrintEarly", "pass = \"print\"", "measured = 0", "The depth of the complete state graph search is 2." } },
         .{ .model = "formal/FailuresQuiet.tla", .cfg = "formal/FailuresQuiet.cfg", .meta = ".zig-cache/tlc-quiet", .code = 0, .expect = &.{"Model checking completed. No error has been found."} },
         .{ .model = "formal/FailuresQuiet.tla", .cfg = "formal/FailuresQuiet-broken.cfg", .meta = ".zig-cache/tlc-quiet-broken", .code = 12, .expect = &.{ "Error: Invariant OwnQuiet is violated.", "State 2: <Silence", "said_b = \"quiet\"", "quiet_b = FALSE", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/OpenLogs.tla", .cfg = "formal/OpenLogs.cfg", .meta = ".zig-cache/tlc-open-logs", .code = 0, .expect = &.{ "Model checking completed. No error has been found.", "13 states generated, 9 distinct states found", "The depth of the complete state graph search is 8." } },
+        // TLC prints the elements of a set in hash order.
+        .{ .model = "formal/OpenLogs.tla", .cfg = "formal/OpenLogs-broken.cfg", .meta = ".zig-cache/tlc-open-logs-broken", .code = 12, .expect = &.{ "Error: Invariant ReadOnlyStaysOut is violated.", "State 4: <TakeFd", "\"s\"", "retained = 2", "The depth of the complete state graph search is 4." } },
+        .{ .model = "formal/OpenLogs.tla", .cfg = "formal/OpenLogs-broken-names.cfg", .meta = ".zig-cache/tlc-open-logs-names", .code = 12, .expect = &.{ "Error: Invariant LivePair is violated.", "State 4: <TakeFd", "retained = 3", "recorded = {\"r\"}", "The depth of the complete state graph search is 4." } },
+        .{ .model = "formal/OpenLogs.tla", .cfg = "formal/OpenLogs-broken-writable.cfg", .meta = ".zig-cache/tlc-open-logs-writable", .code = 12, .expect = &.{ "Error: Invariant WritableIsRecorded is violated.", "State 7: <Vanish", "recorded = {}", "The depth of the complete state graph search is 7." } },
+        .{ .model = "formal/OpenLogs.tla", .cfg = "formal/OpenLogs-broken-gone.cfg", .meta = ".zig-cache/tlc-open-logs-gone", .code = 12, .expect = &.{ "Error: Invariant ScanGoesOn is violated.", "State 7: <Vanish", "failed = TRUE", "The depth of the complete state graph search is 7." } },
+        .{ .model = "formal/OpenLogs.tla", .cfg = "formal/OpenLogs-broken-abort.cfg", .meta = ".zig-cache/tlc-open-logs-abort", .code = 12, .expect = &.{ "Error: Invariant ScanGoesOn is violated.", "State 3: <Abort", "phase = \"done\"", "pi = 1", "failed = FALSE", "The depth of the complete state graph search is 3." } },
     };
     for (tla_runs) |item| {
         const run = b.addSystemCommand(&.{

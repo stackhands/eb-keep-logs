@@ -1,4 +1,5 @@
 ---- MODULE FailuresQuiet ----
+\* Models FailuresScan.walk in src/why.zig.
 EXTENDS Naturals
 
 CONSTANT SharedQuiet

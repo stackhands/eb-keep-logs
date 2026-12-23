@@ -52,6 +52,18 @@ zig-out/bin/eb-keep-logs --version
 binary, and `tests/test_cases.sh`, which compares the binary's output on
 fixed invocations with the expected output under `tests/golden/cases`.
 
+`zig build formal` checks the Lean 4 proofs and the Temporal Logic of Actions models in `formal/`.
+Install `elan` so that `lean` is on `PATH`.
+`formal/lean-toolchain` pins `leanprover/lean4:v4.34.1`.
+`elan` reads that pin from `formal/`.
+The first Lean run needs the network to fetch that pin.
+Install `java` for the Temporal Logic of Actions model checker.
+From the top of the repository, pass the model checker jar with `-Dtla2tools=/path/to/tla2tools.jar`:
+
+```bash
+zig build formal -Dtla2tools=/path/to/tla2tools.jar
+```
+
 ## Keep a failed build's logs
 
 Run `eb` with `--tmp-logdir` pointing at a durable directory, then pass its exit status:
