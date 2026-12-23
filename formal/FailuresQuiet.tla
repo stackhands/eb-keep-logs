@@ -16,19 +16,26 @@ Init ==
     /\ said_b = "open"
 
 \* The later pass of scan A keeps its quiet state on scan A.
+\* A shared quiet state silences the other scan.
 SilenceA ==
     /\ quiet_a = FALSE
     /\ said_a = "open"
     /\ quiet_a' = TRUE
+    /\ said_a' = said_a
+    /\ quiet_b' = quiet_b
     /\ shared' = IF SharedQuiet THEN TRUE ELSE shared
-    /\ UNCHANGED <<quiet_b, said_a, said_b>>
+    /\ said_b' = IF SharedQuiet THEN "quiet" ELSE said_b
 
+\* The later pass of scan B keeps its quiet state on scan B.
+\* A shared quiet state silences the other scan.
 SilenceB ==
     /\ quiet_b = FALSE
     /\ said_b = "open"
     /\ quiet_b' = TRUE
+    /\ said_b' = said_b
+    /\ quiet_a' = quiet_a
     /\ shared' = IF SharedQuiet THEN TRUE ELSE shared
-    /\ UNCHANGED <<quiet_a, said_a, said_b>>
+    /\ said_a' = IF SharedQuiet THEN "quiet" ELSE said_a
 
 WarnA ==
     /\ said_a = "open"

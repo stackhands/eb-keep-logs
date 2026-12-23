@@ -200,11 +200,11 @@ pub fn build(b: *std.Build) void {
     const tla_jar = b.option([]const u8, "tla2tools", "Path to tla2tools.jar") orelse "tla2tools.jar";
     const tla_runs = [_]struct { model: []const u8, cfg: []const u8, meta: []const u8, code: u8, expect: []const []const u8 }{
         .{ .model = "formal/FailuresPass.tla", .cfg = "formal/FailuresPass.cfg", .meta = ".zig-cache/tlc-good", .code = 0, .expect = &.{"Model checking completed. No error has been found."} },
-        .{ .model = "formal/FailuresPass.tla", .cfg = "formal/FailuresPass-broken.cfg", .meta = ".zig-cache/tlc-broken", .code = 12, .expect = &.{ "Error: Invariant OneBuildHeld is violated.", "State 2: <MeasureOne" } },
-        .{ .model = "formal/FailuresPass.tla", .cfg = "formal/FailuresPass-broken-count.cfg", .meta = ".zig-cache/tlc-broken-count", .code = 12, .expect = &.{ "Error: Invariant SameCount is violated.", "State 2: <MeasureOne" } },
-        .{ .model = "formal/FailuresPass.tla", .cfg = "formal/FailuresPass-broken-order.cfg", .meta = ".zig-cache/tlc-broken-order", .code = 12, .expect = &.{ "Error: Invariant MeasureBeforePrint is violated.", "State 2: <StartPrintEarly" } },
+        .{ .model = "formal/FailuresPass.tla", .cfg = "formal/FailuresPass-broken.cfg", .meta = ".zig-cache/tlc-broken", .code = 12, .expect = &.{ "Error: Invariant OneBuildHeld is violated.", "State 2: <MeasureOne", "held = 2", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/FailuresPass.tla", .cfg = "formal/FailuresPass-broken-count.cfg", .meta = ".zig-cache/tlc-broken-count", .code = 12, .expect = &.{ "Error: Invariant SameCount is violated.", "State 2: <DropPrinted", "printed = 0", "measured = 1", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/FailuresPass.tla", .cfg = "formal/FailuresPass-broken-order.cfg", .meta = ".zig-cache/tlc-broken-order", .code = 12, .expect = &.{ "Error: Invariant MeasureBeforePrint is violated.", "State 2: <StartPrintEarly", "pass = \"print\"", "measured = 0", "The depth of the complete state graph search is 2." } },
         .{ .model = "formal/FailuresQuiet.tla", .cfg = "formal/FailuresQuiet.cfg", .meta = ".zig-cache/tlc-quiet", .code = 0, .expect = &.{"Model checking completed. No error has been found."} },
-        .{ .model = "formal/FailuresQuiet.tla", .cfg = "formal/FailuresQuiet-broken.cfg", .meta = ".zig-cache/tlc-quiet-broken", .code = 12, .expect = &.{ "Error: Invariant OwnQuiet is violated.", "State 2: <" } },
+        .{ .model = "formal/FailuresQuiet.tla", .cfg = "formal/FailuresQuiet-broken.cfg", .meta = ".zig-cache/tlc-quiet-broken", .code = 12, .expect = &.{ "Error: Invariant OwnQuiet is violated.", "State 2: <Silence", "said_b = \"quiet\"", "quiet_b = FALSE", "The depth of the complete state graph search is 2." } },
     };
     for (tla_runs) |item| {
         const run = b.addSystemCommand(&.{

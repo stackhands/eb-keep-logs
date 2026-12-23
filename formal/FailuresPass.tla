@@ -11,7 +11,8 @@ vars == <<pass, index, held, measured, printed>>
 Init ==
     /\ pass = "measure"
     /\ index = 0
-    /\ held = 0
+    \* The broken keeper still holds one build.
+    /\ held = IF KeepList THEN 1 ELSE 0
     /\ measured = 0
     /\ printed = 0
 
@@ -31,6 +32,18 @@ StartPrintEarly ==
     /\ index = 0
     /\ pass' = "print"
     /\ UNCHANGED <<index, held, measured, printed>>
+
+\* The broken print finishes with one row missing.
+DropPrinted ==
+    /\ DropPrint
+    /\ pass = "measure"
+    /\ index = 0
+    /\ measured = 0
+    /\ printed = 0
+    /\ pass' = "done"
+    /\ measured' = 1
+    /\ printed' = 0
+    /\ UNCHANGED <<index, held>>
 
 EndMeasure ==
     /\ pass = "measure"
@@ -63,6 +76,7 @@ Done ==
 Next ==
     \/ MeasureOne
     \/ StartPrintEarly
+    \/ DropPrinted
     \/ EndMeasure
     \/ PrintOne
     \/ EndPrint

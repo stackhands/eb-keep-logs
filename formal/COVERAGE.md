@@ -11,7 +11,7 @@ The same model covers `emitFailures` in `src/why.zig`.
 `OneBuildHeld` allows at most one failed build in hand.
 `SameCount` asks the print pass to report the measured count.
 `MeasureBeforePrint` asks measuring to finish before printing.
-`formal/FailuresPass-broken.cfg` keeps every failed build.
+`formal/FailuresPass-broken.cfg` keeps the build already in hand.
 The model checker on that config must reject `OneBuildHeld`.
 `formal/FailuresPass-broken-count.cfg` drops one printed row.
 The model checker on that config must reject `SameCount`.
@@ -31,3 +31,4 @@ Lean must reject that file.
 `OwnQuiet` asks each scan to name a path by its own quiet state.
 `formal/FailuresQuiet-broken.cfg` shares one quiet state across scans.
 The model checker on that config must reject `OwnQuiet`.
+Each broken model-checker run stops at state 2.
