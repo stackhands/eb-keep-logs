@@ -387,6 +387,14 @@ What =history= cannot read it reports on stderr as =why= does, a run that cannot
 *** failures
 
 =failures= only reads, scanning the runs under =ROOT= oldest first and filtering by =--since=, =--until=, =--target= and =--package=.
+One pass counts the failed builds and measures the columns.
+The next pass prints each failed build and frees it before the next.
+If failed builds change between the passes, the first measures stay.
+The failed-build count, the run count, and the column widths stay.
+The rows and the JSON array come from the second pass.
+When the first pass finds no failed build, that pass writes the report.
+A path that cannot be opened or read is named on stderr.
+That warning is printed on the first pass only.
 For each failed build it reads the kept session log (or =NAME.stdout.log= when no session log exists) to report the failed EasyBuild step and duration:
 
 #+begin_example

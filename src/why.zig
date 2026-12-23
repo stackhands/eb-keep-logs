@@ -34,6 +34,18 @@ fn die(comptime fmt: []const u8, args: anytype) noreturn {
     cli.die(tool, fmt, args);
 }
 
+/// The warning state of one reader.
+/// A later failures pass keeps its own quiet state here.
+/// The first pass of that scan already named each path it could not open or read.
+const Warnings = struct {
+    quiet: bool = false,
+
+    fn warn(self: Warnings, comptime fmt: []const u8, args: anytype) void {
+        if (self.quiet) return;
+        cli.err(tool ++ ": " ++ fmt ++ "\n", args);
+    }
+};
+
 fn warn(comptime fmt: []const u8, args: anytype) void {
     cli.err(tool ++ ": " ++ fmt ++ "\n", args);
 }
@@ -864,12 +876,16 @@ const Build = struct {
 /// the `.gz` is whole. A missing, empty, or unreadable plain file falls
 /// back to that `.gz`.
 fn buildsIn(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8) Allocator.Error![]const Build {
+    return buildsInWarned(gpa, arena, dir, dir_s, .{});
+}
+
+fn buildsInWarned(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8, warnings: Warnings) Allocator.Error![]const Build {
     var map: std.StringArrayHashMapUnmanaged(Build) = .empty;
     var dir_buf: [dir_buf_len]u8 align(8) = undefined;
     var it = fsx.DirIter.initBorrowed(dir, &dir_buf);
     defer it.deinit(gpa);
     while (it.next() catch |err| {
-        warn("cannot read {s}: {t}", .{ dir_s, err });
+        warnings.warn("cannot read {s}: {t}", .{ dir_s, err });
         return &.{};
     }) |e| {
         const kind, const name = logOf(e.name) orelse continue;
@@ -900,15 +916,15 @@ fn buildsIn(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8) 
 
 /// The text of one of a build's logs, or null, with a message, when it
 /// cannot be read.
-fn readOrWarn(gpa: Allocator, dir: fsx.fd_t, dir_s: []const u8, name: []const u8) ?[]u8 {
+fn readOrWarn(gpa: Allocator, dir: fsx.fd_t, dir_s: []const u8, name: []const u8, warnings: Warnings) ?[]u8 {
     return readLog(gpa, dir, name) catch |err| {
-        warn("cannot read {s}/{s}: {t}", .{ dir_s, name, err });
+        warnings.warn("cannot read {s}/{s}: {t}", .{ dir_s, name, err });
         return null;
     };
 }
 
-fn readNonEmpty(gpa: Allocator, dir: fsx.fd_t, dir_s: []const u8, name: []const u8) ?[]u8 {
-    const text = readOrWarn(gpa, dir, dir_s, name) orelse return null;
+fn readNonEmpty(gpa: Allocator, dir: fsx.fd_t, dir_s: []const u8, name: []const u8, warnings: Warnings) ?[]u8 {
+    const text = readOrWarn(gpa, dir, dir_s, name, warnings) orelse return null;
     if (text.len != 0) return text;
     gpa.free(text);
     return null;
@@ -916,9 +932,9 @@ fn readNonEmpty(gpa: Allocator, dir: fsx.fd_t, dir_s: []const u8, name: []const 
 
 /// `plain` when it has text, otherwise `alt`. `plain` is already the `.gz`
 /// when that is the only file; a non-empty plain log wins when both exist.
-fn readEither(gpa: Allocator, dir: fsx.fd_t, dir_s: []const u8, plain: ?[]const u8, alt: ?[]const u8) ?struct { []const u8, []u8 } {
-    if (plain) |name| if (readNonEmpty(gpa, dir, dir_s, name)) |text| return .{ name, text };
-    if (alt) |name| if (readNonEmpty(gpa, dir, dir_s, name)) |text| return .{ name, text };
+fn readEither(gpa: Allocator, dir: fsx.fd_t, dir_s: []const u8, plain: ?[]const u8, alt: ?[]const u8, warnings: Warnings) ?struct { []const u8, []u8 } {
+    if (plain) |name| if (readNonEmpty(gpa, dir, dir_s, name, warnings)) |text| return .{ name, text };
+    if (alt) |name| if (readNonEmpty(gpa, dir, dir_s, name, warnings)) |text| return .{ name, text };
     return null;
 }
 
@@ -928,8 +944,12 @@ const ReadOutcome = struct {
 };
 
 fn readOutcome(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8, b: Build) Allocator.Error!ReadOutcome {
+    return readOutcomeWarned(gpa, arena, dir, dir_s, b, .{});
+}
+
+fn readOutcomeWarned(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8, b: Build, warnings: Warnings) Allocator.Error!ReadOutcome {
     var out: ReadOutcome = .{};
-    if (readEither(gpa, dir, dir_s, b.stdout, b.stdout_alt)) |got| {
+    if (readEither(gpa, dir, dir_s, b.stdout, b.stdout_alt, warnings)) |got| {
         const name, const text = got;
         defer gpa.free(text);
         out.verdict = try verdict(arena, text);
@@ -944,12 +964,20 @@ fn readOutcome(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u
 /// session log means it failed. An empty, missing, or unreadable plain log
 /// falls back to its `.gz`.
 fn outcomeOf(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8, b: Build) Allocator.Error!Verdict {
-    return (try readOutcome(gpa, arena, dir, dir_s, b)).verdict;
+    return outcomeOfWarned(gpa, arena, dir, dir_s, b, .{});
+}
+
+fn outcomeOfWarned(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8, b: Build, warnings: Warnings) Allocator.Error!Verdict {
+    return (try readOutcomeWarned(gpa, arena, dir, dir_s, b, warnings)).verdict;
 }
 
 /// The failure a failed build's logs record: its kept session log when it
 /// has one, else EasyBuild's output. An empty plain log falls back to `.gz`.
 fn failureOf(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8, target: []const u8, b: Build, v: Verdict) Allocator.Error!Failure {
+    return failureOfWarned(gpa, arena, dir, dir_s, target, b, v, .{});
+}
+
+fn failureOfWarned(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8, target: []const u8, b: Build, v: Verdict, warnings: Warnings) Allocator.Error!Failure {
     const use_session = b.session != null or b.session_alt != null;
     const source: Source = if (use_session) .session else .stdout;
     const primary = if (use_session) b.session else b.stdout;
@@ -957,7 +985,7 @@ fn failureOf(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8,
     const fallback = primary orelse alt orelse b.stdout orelse b.stdout_alt.?;
     var log_name = fallback;
     var text_opt: ?[]u8 = null;
-    if (readEither(gpa, dir, dir_s, primary, alt)) |got| {
+    if (readEither(gpa, dir, dir_s, primary, alt, warnings)) |got| {
         const name, const text = got;
         log_name = name;
         text_opt = text;
@@ -1039,9 +1067,13 @@ fn targetsIn(gpa: Allocator, arena: Allocator, run: fsx.fd_t, run_s: []const u8)
 /// A run's directory of builds `t`, the run's own when `t` is empty, with
 /// its path; null, with a message, when it cannot be opened.
 fn openBuilds(arena: Allocator, run: fsx.fd_t, run_s: []const u8, t: []const u8) Allocator.Error!?struct { fsx.fd_t, []const u8 } {
+    return openBuildsWarned(arena, run, run_s, t, .{});
+}
+
+fn openBuildsWarned(arena: Allocator, run: fsx.fd_t, run_s: []const u8, t: []const u8, warnings: Warnings) Allocator.Error!?struct { fsx.fd_t, []const u8 } {
     const dir_s = if (t.len == 0) run_s else try std.fs.path.join(arena, &.{ run_s, t });
     const dir = fsx.openDir(run, if (t.len == 0) "." else t, false) catch |err| {
-        warn("cannot open {s}: {t}", .{ dir_s, err });
+        warnings.warn("cannot open {s}: {t}", .{ dir_s, err });
         return null;
     };
     return .{ dir, dir_s };
@@ -1602,14 +1634,145 @@ fn writeFailures(w: *std.Io.Writer, r: FailuresReport) std.Io.Writer.Error!void 
     }
 }
 
+const FailuresScan = struct {
+    gpa: Allocator,
+    root: fsx.fd_t,
+    root_s: []const u8,
+    runs: []const []const u8,
+    package_filter: ?[]const u8,
+    target: ?[]const u8,
+    date_filter: DateFilter,
+    /// The second pass stays quiet.
+    /// The first pass already named each path it could not open or read.
+    quiet: bool = false,
+    /// Bytes the per-build arena still uses after the walk.
+    held: usize = 0,
+
+    /// Calls `sink.one` for each failed build.
+    /// The item is valid only during that call.
+    /// Run names stay for the scan.
+    fn walk(self: *FailuresScan, sink: anytype) void {
+        const warnings: Warnings = .{ .quiet = self.quiet };
+        const oom = "out of memory";
+        var listing_state = std.heap.ArenaAllocator.init(self.gpa);
+        defer listing_state.deinit();
+        var one_state = std.heap.ArenaAllocator.init(self.gpa);
+        defer one_state.deinit();
+        for (self.runs) |r| {
+            if (!self.date_filter.matches(r)) continue;
+            _ = listing_state.reset(.retain_capacity);
+            const listing = listing_state.allocator();
+            const run_s = std.fs.path.join(listing, &.{ self.root_s, r }) catch die(oom, .{});
+            const run = fsx.openDir(self.root, r, false) catch |err| {
+                warnings.warn("cannot open {s}: {t}", .{ run_s, err });
+                continue;
+            };
+            defer sys.close(run);
+            const targets: []const []const u8 = if (self.target) |tg|
+                (if (isDirAt(run, tg)) listing.dupe([]const u8, &.{tg}) catch die(oom, .{}) else &.{})
+            else
+                targetsIn(self.gpa, listing, run, run_s) catch die(oom, .{});
+            var run_had_failure = false;
+            for (targets) |tg| {
+                const dir, const dir_s = (openBuildsWarned(listing, run, run_s, tg, warnings) catch die(oom, .{})) orelse continue;
+                defer sys.close(dir);
+                const builds = buildsInWarned(self.gpa, listing, dir, dir_s, warnings) catch die(oom, .{});
+                for (builds) |b| {
+                    if (self.package_filter) |pf| if (!isBuildOf(b.name, pf)) continue;
+                    _ = one_state.reset(.retain_capacity);
+                    const one = one_state.allocator();
+                    const v = outcomeOfWarned(self.gpa, one, dir, dir_s, b, warnings) catch die(oom, .{});
+                    if (v.outcome != .failed) continue;
+                    const f = failureOfWarned(self.gpa, one, dir, dir_s, tg, b, v, warnings) catch die(oom, .{});
+                    run_had_failure = true;
+                    sink.one(.{
+                        .run = r,
+                        .target = f.target,
+                        .name = f.name,
+                        .package = f.package,
+                        .easyconfig = f.easyconfig,
+                        .step = f.step,
+                        .message = f.message,
+                        .duration_s = f.duration_s,
+                        .log = f.log.?,
+                    });
+                }
+            }
+            if (run_had_failure) sink.runFailed();
+        }
+        self.held = one_state.queryCapacity();
+    }
+};
+
+const MeasureFailures = struct {
+    widths: [4]usize,
+    runs: usize = 0,
+    failed: usize = 0,
+
+    fn one(self: *MeasureFailures, f: FailedRunItem) void {
+        var buf: [24]u8 = undefined;
+        const target_s: []const u8 = f.target orelse "-";
+        const step_s: []const u8 = f.step orelse "-";
+        self.widths[0] = @max(self.widths[0], f.run.len);
+        self.widths[1] = @max(self.widths[1], target_s.len);
+        self.widths[2] = @max(self.widths[2], step_s.len);
+        self.widths[3] = @max(self.widths[3], durationText(&buf, f.duration_s).len);
+        self.failed += 1;
+    }
+
+    fn runFailed(self: *MeasureFailures) void {
+        self.runs += 1;
+    }
+};
+
+const PrintFailures = struct {
+    out: *std.Io.Writer.Allocating,
+    widths: [4]usize,
+    json: bool,
+    wrote: bool = false,
+    /// Null writes stdout.
+    /// A test passes the list that keeps the bytes.
+    keep: ?*std.ArrayList(u8) = null,
+    gpa: Allocator,
+
+    fn flush(self: *PrintFailures) void {
+        const bytes = self.out.written();
+        if (self.keep) |k| {
+            k.appendSlice(self.gpa, bytes) catch die("out of memory", .{});
+        } else if (bytes.len != 0) cli.put(1, bytes);
+        self.out.clearRetainingCapacity();
+    }
+
+    fn one(self: *PrintFailures, f: FailedRunItem) void {
+        const oom = "out of memory";
+        if (self.json) {
+            if (self.wrote) self.out.writer.writeByte(',') catch die(oom, .{});
+            std.json.Stringify.value(f, .{}, &self.out.writer) catch die(oom, .{});
+        } else {
+            var buf: [24]u8 = undefined;
+            writeRow(&self.out.writer, .{ f.run, f.target orelse "-", f.step orelse "-", durationText(&buf, f.duration_s), f.name }, self.widths) catch die(oom, .{});
+        }
+        self.wrote = true;
+        self.flush();
+    }
+
+    fn runFailed(_: *PrintFailures) void {}
+};
+
 /// `failures [--package PACKAGE] [--target TARGET] [--since DATE] [--until DATE] [--root ROOT] [--json]`:
 /// list failed builds across runs under ROOT, oldest run first. Returns 0 once
 /// its arguments are accepted, whatever it could read; a refused invocation
 /// exits 2. `-h` and `--help` print what to pass and return 0.
 pub fn cmdFailures(gpa: Allocator, args: []const [:0]const u8) u8 {
+    return emitFailures(gpa, args, null);
+}
+
+/// Writes the failures report.
+/// A null keep writes stdout.
+fn emitFailures(gpa: Allocator, args: []const [:0]const u8, keep: ?*std.ArrayList(u8)) u8 {
     var parsed = switch (failures_cli.takeOrHelp(gpa, args)) {
         .help => return 0,
-        .ok => |p| p,
+        .ok => |parsed_args| parsed_args,
     };
     defer parsed.deinit(gpa);
     const package_arg = parsed.value("package");
@@ -1624,65 +1787,64 @@ pub fn cmdFailures(gpa: Allocator, args: []const [:0]const u8) u8 {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const oom = "out of memory";
-    const package_filter: ?[]const u8 = if (package_arg) |p| normalizePackage(arena, p) catch die(oom, .{}) else null;
+    const package_filter: ?[]const u8 = if (package_arg) |pkg| normalizePackage(arena, pkg) catch die(oom, .{}) else null;
 
     const root_s = root_arg orelse ".";
     const root = fsx.openDir(fsx.cwd, root_s, true) catch die("ROOT {s} is not a directory", .{root_s});
     defer sys.close(root);
-    var failed_runs: usize = 0;
-    var items: std.ArrayList(FailedRunItem) = .empty;
-    const runs = runsIn(gpa, arena, root, root_s) catch die(oom, .{});
-    for (runs) |r| {
-        if (!date_filter.matches(r)) continue;
-        const run_s = std.fs.path.join(arena, &.{ root_s, r }) catch die(oom, .{});
-        const run = fsx.openDir(root, r, false) catch |err| {
-            warn("cannot open {s}: {t}", .{ run_s, err });
-            continue;
-        };
-        defer sys.close(run);
-        const targets: []const []const u8 = if (target) |t|
-            (if (isDirAt(run, t)) arena.dupe([]const u8, &.{t}) catch die(oom, .{}) else &.{})
-        else
-            targetsIn(gpa, arena, run, run_s) catch die(oom, .{});
-        var run_had_failure = false;
-        for (targets) |t| {
-            const dir, const dir_s = (openBuilds(arena, run, run_s, t) catch die(oom, .{})) orelse continue;
-            defer sys.close(dir);
-            const builds = buildsIn(gpa, arena, dir, dir_s) catch die(oom, .{});
-            for (builds) |b| {
-                if (package_filter) |pf| if (!isBuildOf(b.name, pf)) continue;
-                const v = outcomeOf(gpa, arena, dir, dir_s, b) catch die(oom, .{});
-                if (v.outcome != .failed) continue;
-                const f = failureOf(gpa, arena, dir, dir_s, t, b, v) catch die(oom, .{});
-                run_had_failure = true;
-                items.append(arena, .{
-                    .run = r,
-                    .target = f.target,
-                    .name = f.name,
-                    .package = f.package,
-                    .easyconfig = f.easyconfig,
-                    .step = f.step,
-                    .message = f.message,
-                    .duration_s = f.duration_s,
-                    .log = f.log.?,
-                }) catch die(oom, .{});
-            }
-        }
-        if (run_had_failure) failed_runs += 1;
-    }
+    var scan: FailuresScan = .{
+        .gpa = gpa,
+        .root = root,
+        .root_s = root_s,
+        .runs = runsIn(gpa, arena, root, root_s) catch die(oom, .{}),
+        .package_filter = package_filter,
+        .target = target,
+        .date_filter = date_filter,
+    };
+    const header = [5][]const u8{ "RUN", "TARGET", "STEP", "DURATION", "NAME" };
+    var measure: MeasureFailures = .{ .widths = .{ header[0].len, header[1].len, header[2].len, header[3].len } };
+    scan.walk(&measure);
+    scan.quiet = true;
+
     const report: FailuresReport = .{
         .root = utf8(arena, root_s) catch die(oom, .{}),
-        .package = if (package_arg) |p| utf8(arena, p) catch die(oom, .{}) else null,
-        .target = if (target) |t| utf8(arena, t) catch die(oom, .{}) else null,
-        .since = if (since_raw) |s| utf8(arena, s) catch die(oom, .{}) else null,
-        .until = if (until_raw) |u| utf8(arena, u) catch die(oom, .{}) else null,
+        .package = if (package_arg) |pkg| utf8(arena, pkg) catch die(oom, .{}) else null,
+        .target = if (target) |tg| utf8(arena, tg) catch die(oom, .{}) else null,
+        .since = if (since_raw) |since| utf8(arena, since) catch die(oom, .{}) else null,
+        .until = if (until_raw) |until| utf8(arena, until) catch die(oom, .{}) else null,
         .counts = .{
-            .runs = failed_runs,
-            .failed = items.items.len,
+            .runs = measure.runs,
+            .failed = measure.failed,
         },
-        .failures = items.items,
+        .failures = &.{},
     };
-    emit(gpa, report, as_json, writeFailures);
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    var print: PrintFailures = .{ .out = &out, .widths = measure.widths, .json = as_json, .keep = keep, .gpa = gpa };
+    if (as_json) {
+        writeJson(&out.writer, report) catch die(oom, .{});
+        // The empty array closes the document.
+        // Reopen it for the rows.
+        const written = out.written();
+        const marker = "\"failures\":[";
+        const at = std.mem.lastIndexOf(u8, written, marker) orelse die("failures report has no failures array", .{});
+        if (!std.mem.eql(u8, written[at + marker.len ..], "]}\n")) die("failures report has no failures array", .{});
+        out.shrinkRetainingCapacity(at + marker.len);
+        print.flush();
+        if (measure.failed != 0) scan.walk(&print);
+        out.writer.writeAll("]}\n") catch die(oom, .{});
+        print.flush();
+        return 0;
+    }
+    if (measure.failed == 0) {
+        writeFailures(&out.writer, report) catch die(oom, .{});
+        print.flush();
+        return 0;
+    }
+    out.writer.print("{s}: {d} failed build{s} in {d} run{s}\n\n", .{ report.root, measure.failed, plural(measure.failed), measure.runs, plural(measure.runs) }) catch die(oom, .{});
+    writeRow(&out.writer, header, measure.widths) catch die(oom, .{});
+    print.flush();
+    scan.walk(&print);
     return 0;
 }
 
@@ -2189,4 +2351,259 @@ test "DateFilter matches runs within inclusive bounds" {
     try testing.expect(f.matches("20261117_040615"));
     try testing.expect(f.matches("20261117_041222"));
     try testing.expect(!f.matches("20261117_041223"));
+}
+
+fn plantFailure(root: []const u8, run: []const u8, name: []const u8, body: []const u8) !void {
+    var dir_buf: [sys.path_max]u8 = undefined;
+    const dir_s = try std.fmt.bufPrint(&dir_buf, "{s}/{s}/cpu", .{ root, run });
+    try common.atomic.makedirs(dir_s);
+    var file_buf: [sys.path_max]u8 = undefined;
+    const file_s = try std.fmt.bufPrint(&file_buf, "{s}/{s}.stdout.log", .{ dir_s, name });
+    const fd = try sys.openat(fsx.cwd, file_s, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .NOFOLLOW = true }, 0o644);
+    defer sys.close(fd);
+    try sys.writeAll(fd, body);
+}
+
+const KeepFailures = struct {
+    arena: Allocator,
+    items: std.ArrayList(FailedRunItem) = .empty,
+    runs: usize = 0,
+
+    fn one(self: *KeepFailures, f: FailedRunItem) void {
+        const a = self.arena;
+        self.items.append(a, .{
+            .run = a.dupe(u8, f.run) catch unreachable,
+            .target = own(a, f.target) catch unreachable,
+            .name = a.dupe(u8, f.name) catch unreachable,
+            .package = own(a, f.package) catch unreachable,
+            .easyconfig = own(a, f.easyconfig) catch unreachable,
+            .step = own(a, f.step) catch unreachable,
+            .message = own(a, f.message) catch unreachable,
+            .duration_s = f.duration_s,
+            .log = a.dupe(u8, f.log) catch unreachable,
+        }) catch unreachable;
+    }
+
+    fn runFailed(self: *KeepFailures) void {
+        self.runs += 1;
+    }
+};
+
+fn expectSameFailures(gpa: Allocator, base: []const u8, args: []const [:0]const u8, as_json: bool, package: ?[]const u8) !void {
+    const root = try fsx.openDir(fsx.cwd, base, true);
+    defer sys.close(root);
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var scan: FailuresScan = .{
+        .gpa = gpa,
+        .root = root,
+        .root_s = base,
+        .runs = try runsIn(gpa, arena, root, base),
+        .package_filter = package,
+        .target = null,
+        .date_filter = .{},
+    };
+    var keep: KeepFailures = .{ .arena = arena };
+    scan.walk(&keep);
+    const report: FailuresReport = .{
+        .root = base,
+        .package = package,
+        .target = null,
+        .since = null,
+        .until = null,
+        .counts = .{ .runs = keep.runs, .failed = keep.items.items.len },
+        .failures = keep.items.items,
+    };
+    var expect: std.Io.Writer.Allocating = .init(gpa);
+    defer expect.deinit();
+    if (as_json) try writeJson(&expect.writer, report) else try writeFailures(&expect.writer, report);
+    var got: std.ArrayList(u8) = .empty;
+    defer got.deinit(gpa);
+    try testing.expectEqual(@as(u8, 0), emitFailures(gpa, args, &got));
+    try testing.expectEqualStrings(expect.written(), got.items);
+}
+
+test "failures text and json match a report that kept the list" {
+    const gpa = testing.allocator;
+    const base = try @import("test_tmpdir.zig").testDir(gpa, "failures-stream");
+    defer gpa.free(base);
+    defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
+    try plantFailure(base, "20260101_000000", "aa", "== FAILED: Installation ended unsuccessfully: short in build step (took 4 secs)\n");
+    try plantFailure(base, "20260101_000001", "longer-name", "== FAILED: Installation ended unsuccessfully: longer message in sanitycheck step (took 2 mins 3 secs)\n");
+    try plantFailure(base, "20260101_000001", "ok-build", "== COMPLETED: Installation ended successfully (took 2 mins 3 secs)\n");
+    try plantFailure(base, "20260101_000002", "other-1.0", "== FAILED: Installation ended unsuccessfully: skipped in fetch step (took 1 sec)\n");
+    const root_z = try gpa.dupeSentinel(u8, base, 0);
+    defer gpa.free(root_z);
+
+    try expectSameFailures(gpa, base, &.{ "--root", root_z }, false, null);
+    try expectSameFailures(gpa, base, &.{ "--root", root_z, "--json" }, true, null);
+    try expectSameFailures(gpa, base, &.{ "--root", root_z, "--package", "longer-name" }, false, "longer-name");
+    try expectSameFailures(gpa, base, &.{ "--root", root_z, "--package", "longer-name", "--json" }, true, "longer-name");
+    try expectSameFailures(gpa, base, &.{ "--root", root_z, "--package", "absent" }, false, "absent");
+    try expectSameFailures(gpa, base, &.{ "--root", root_z, "--package", "absent", "--json" }, true, "absent");
+}
+
+test "failures keeps the scratch of one build" {
+    const gpa = testing.allocator;
+    const base = try @import("test_tmpdir.zig").testDir(gpa, "failures-scratch");
+    defer gpa.free(base);
+    defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
+    var body_buf: [384]u8 = undefined;
+    const prefix = "== FAILED: Installation ended unsuccessfully: ";
+    const suffix = " in build step (took 4 secs)\n";
+    @memcpy(body_buf[0..prefix.len], prefix);
+    @memset(body_buf[prefix.len..][0..300], 'x');
+    @memcpy(body_buf[prefix.len + 300 ..][0..suffix.len], suffix);
+    const body = body_buf[0 .. prefix.len + 300 + suffix.len];
+    var i: usize = 0;
+    while (i < 120) : (i += 1) {
+        var stamp_buf: [15]u8 = undefined;
+        const stamp = try std.fmt.bufPrint(&stamp_buf, "20260101_00{d:0>2}{d:0>2}", .{ i / 60, i % 60 });
+        try plantFailure(base, stamp, "pkg-1.0", body);
+    }
+    const root = try fsx.openDir(fsx.cwd, base, true);
+    defer sys.close(root);
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var scan: FailuresScan = .{
+        .gpa = gpa,
+        .root = root,
+        .root_s = base,
+        .runs = try runsIn(gpa, arena, root, base),
+        .package_filter = null,
+        .target = null,
+        .date_filter = .{},
+    };
+    const Held = struct {
+        fn one(_: *@This(), _: FailedRunItem) void {}
+        fn runFailed(_: *@This()) void {}
+    };
+    var held: Held = .{};
+    scan.walk(&held);
+    // The per-build arena is reset before each build.
+    // Keeping the 300-byte message from every run would pass 8 KiB.
+    try testing.expect(scan.held > 0);
+    try testing.expect(scan.held < 8 * 1024);
+}
+
+/// Points stderr at a new pipe and returns the saved stderr.
+fn holdStderr(pipe: *[2]i32) !i32 {
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.pipe2(pipe, .{ .CLOEXEC = true })));
+    const saved = linux.dup(2);
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(saved));
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.dup2(pipe[1], 2)));
+    _ = linux.close(pipe[1]);
+    return @intCast(saved);
+}
+
+/// Puts stderr back and returns what was written while it was held.
+fn releaseStderr(saved: i32, pipe: [2]i32, buf: []u8) ![]const u8 {
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.dup2(saved, 2)));
+    _ = linux.close(saved);
+    defer _ = linux.close(pipe[0]);
+    var len: usize = 0;
+    while (len < buf.len) {
+        const rc = linux.read(pipe[0], buf[len..].ptr, buf.len - len);
+        if (linux.errno(rc) != .SUCCESS) return error.TestUnexpectedResult;
+        if (rc == 0) break;
+        len += rc;
+    }
+    return buf[0..len];
+}
+
+test "a quiet failures scan leaves another scan's warnings" {
+    const gpa = testing.allocator;
+    const base = try @import("test_tmpdir.zig").testDir(gpa, "failures-quiet");
+    defer gpa.free(base);
+    defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
+    try plantFailure(base, "20260101_000000", "aa", "== FAILED: Installation ended unsuccessfully: short in build step (took 4 secs)\n");
+    var file_buf: [sys.path_max]u8 = undefined;
+    const bad = try std.fmt.bufPrint(&file_buf, "{s}/20260101_000000/cpu/bb.stdout.log.gz", .{base});
+    const fd = try sys.openat(fsx.cwd, bad, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .NOFOLLOW = true }, 0o644);
+    try sys.writeAll(fd, "not gzip");
+    sys.close(fd);
+
+    const root = try fsx.openDir(fsx.cwd, base, true);
+    defer sys.close(root);
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const runs = try runsIn(gpa, arena, root, base);
+    var quiet_scan: FailuresScan = .{
+        .gpa = gpa,
+        .root = root,
+        .root_s = base,
+        .runs = runs,
+        .package_filter = null,
+        .target = null,
+        .date_filter = .{},
+        .quiet = true,
+    };
+    var loud_scan = quiet_scan;
+    loud_scan.quiet = false;
+    const Held = struct {
+        fn one(_: *@This(), _: FailedRunItem) void {}
+        fn runFailed(_: *@This()) void {}
+    };
+    const Inside = struct {
+        other: *FailuresScan,
+        walked: usize = 0,
+        fn one(self: *@This(), _: FailedRunItem) void {
+            var held: Held = .{};
+            self.other.walk(&held);
+            self.walked += 1;
+        }
+        fn runFailed(_: *@This()) void {}
+    };
+    var inside: Inside = .{ .other = &loud_scan };
+    var pipe: [2]i32 = undefined;
+    var buf: [4096]u8 = undefined;
+
+    const saved = try holdStderr(&pipe);
+    var restored = false;
+    defer if (!restored) {
+        _ = linux.dup2(saved, 2);
+        _ = linux.close(saved);
+    };
+    quiet_scan.walk(&inside);
+    restored = true;
+    const said = try releaseStderr(saved, pipe, &buf);
+    try testing.expect(inside.walked > 0);
+    // The loud scan names the unreadable log once for each walk inside the quiet scan.
+    try testing.expectEqual(inside.walked, std.mem.count(u8, said, "bb.stdout.log.gz: BadGzip"));
+    try testing.expect(quiet_scan.quiet);
+    try testing.expect(!loud_scan.quiet);
+}
+
+test "failures names an unreadable log on the first pass only" {
+    const gpa = testing.allocator;
+    const base = try @import("test_tmpdir.zig").testDir(gpa, "failures-warn-once");
+    defer gpa.free(base);
+    defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
+    try plantFailure(base, "20260101_000000", "aa", "== FAILED: Installation ended unsuccessfully: short in build step (took 4 secs)\n");
+    var file_buf: [sys.path_max]u8 = undefined;
+    const bad = try std.fmt.bufPrint(&file_buf, "{s}/20260101_000000/cpu/bb.stdout.log.gz", .{base});
+    const fd = try sys.openat(fsx.cwd, bad, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .NOFOLLOW = true }, 0o644);
+    try sys.writeAll(fd, "not gzip");
+    sys.close(fd);
+    const root_z = try gpa.dupeSentinel(u8, base, 0);
+    defer gpa.free(root_z);
+    var got: std.ArrayList(u8) = .empty;
+    defer got.deinit(gpa);
+    var pipe: [2]i32 = undefined;
+    var buf: [4096]u8 = undefined;
+
+    const saved = try holdStderr(&pipe);
+    var restored = false;
+    defer if (!restored) {
+        _ = linux.dup2(saved, 2);
+        _ = linux.close(saved);
+    };
+    const code = emitFailures(gpa, &.{ "--root", root_z }, &got);
+    restored = true;
+    const said = try releaseStderr(saved, pipe, &buf);
+    try testing.expectEqual(@as(u8, 0), code);
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, said, "bb.stdout.log.gz: BadGzip"));
 }
