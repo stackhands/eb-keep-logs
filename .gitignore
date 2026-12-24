@@ -21,3 +21,6 @@ zig-pkg/
 /.asv/
 /results/
 __pycache__/
+
+# Static manual badges
+!docs/source/_static/badges/*-badge.svg
