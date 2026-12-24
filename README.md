@@ -48,9 +48,9 @@ zig build -Drelease=true
 zig-out/bin/eb-keep-logs --version
 ```
 
-`zig build test` runs its unit tests, the shell test suites against the
-binary, and `tests/test_cases.sh`, which compares the binary's output on
-fixed invocations with the expected output under `tests/golden/cases`.
+`zig build test` runs its unit tests, the command-line suites against the binary, and `tests/test_cases.sh`.
+`zig build cli` runs the Zig command-line tests under `tests/cli`.
+`tests/test_cases.sh` compares the binary's output on fixed invocations with the expected output under `tests/golden/cases`.
 
 `zig build formal` checks the Lean 4 proofs and the Temporal Logic of Actions models in `formal/`.
 Install `elan` so that `lean` is on `PATH`.

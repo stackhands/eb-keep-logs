@@ -68,10 +68,6 @@ jobs:
           echo "${sha}  ${archive}" | sha256sum -c -
           tar -xzf "${archive}"
           sudo install -m 0755 "prometheus-3.7.3.linux-${prom_arch}/promtool" /usr/local/bin/promtool
-      - name: Python test dependency (jsonschema), pinned by hash
-        run: |
-          python -m pip install --require-hashes --only-binary :all: \
-            -r .github/requirements-release.txt
       - uses: ./.github/actions/install-strace
       - run: zig build test --summary all
       - name: build

@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: shellcheck -S warning tests/test_eb_keep_logs.sh tests/test_metrics.sh tests/test_output_stability.sh tests/test_tutorial_which.sh tests/corpus/run.sh tests/corpus/make-fixtures.sh
+      - run: shellcheck -S warning tests/test_eb_keep_logs.sh tests/test_metrics.sh tests/test_output_stability.sh tests/corpus/run.sh tests/corpus/make-fixtures.sh
       - name: no site names in the tree
         run: |
           ! git grep -nIiE 'snellius|snel-|surf\.nl|/gpfs/|/projects/0|rg\.terra|scratch-shared|scratch-node' -- . ':!.github/workflows/ci.yml'
@@ -49,9 +49,8 @@ jobs:
           echo "${sha}  ${archive}" | sha256sum -c -
           tar -xzf "${archive}"
           sudo install -m 0755 "prometheus-3.7.3.linux-${arch}/promtool" /usr/local/bin/promtool
-      - run: zig fmt --check build.zig build.zig.zon src
+      - run: zig fmt --check build.zig build.zig.zon src tests/cli
       - run: shellcheck -S warning tests/test_*.sh tests/lib/check.sh
-      - run: pip install jsonschema
       - uses: ./.github/actions/install-strace
       - run: zig build test --summary all
       - run: |

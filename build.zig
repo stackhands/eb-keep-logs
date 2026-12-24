@@ -56,6 +56,33 @@ pub fn build(b: *std.Build) void {
         },
     });
     const test_ops_exe = b.addExecutable(.{ .name = "eb-keep-logs-test-ops", .root_module = test_mod, .linkage = .static });
+
+    const stack_mod = b.createModule(.{
+        .root_source_file = b.path("tests/cli/eb_stack_double.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const stack_exe = b.addExecutable(.{ .name = "eb-stack-double", .root_module = stack_mod });
+    const cli_options = b.addOptions();
+    cli_options.addOptionPath("tool_bin", exe.getEmittedBin());
+    cli_options.addOptionPath("eb_stack_double", stack_exe.getEmittedBin());
+    cli_options.addOptionPathDirectory("repo_root", b.path("."));
+    const cli_mod = b.createModule(.{
+        .root_source_file = b.path("tests/cli/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "build_options", .module = cli_options.createModule() },
+        },
+    });
+    const cli_tests = b.addTest(.{ .root_module = cli_mod });
+    const cli_run = b.addRunArtifact(cli_tests);
+    cli_run.has_side_effects = true;
+    cli_run.step.dependOn(&exe.step);
+    cli_run.step.dependOn(&stack_exe.step);
+    cli_run.setCwd(b.path("."));
+    b.step("cli", "Run the command-line tests written in Zig").dependOn(&cli_run.step);
+
     const crash_safety = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec bash tests/test_crash_safety.sh" });
     crash_safety.addArtifactArg(test_ops_exe);
     crash_safety.setCwd(b.path("."));
@@ -82,68 +109,11 @@ pub fn build(b: *std.Build) void {
     diff.setCwd(b.path("."));
     diff.expectExitCode(0);
     diff.has_side_effects = true;
-    // why on the kept logs
-    // of real EasyBuild failures.
-    const why = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec bash tests/test_why.sh" });
-    why.addArtifactArg(exe);
-    why.setCwd(b.path("."));
-    why.expectExitCode(0);
-    why.has_side_effects = true;
-    // The tutorial has to name which program has why. It does not need the binary.
-    const which = b.addSystemCommand(&.{ "bash", "tests/test_tutorial_which.sh" });
-    which.setCwd(b.path("."));
-    which.expectExitCode(0);
-    which.has_side_effects = true;
-    const loads_test = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec bash tests/test_loads.sh" });
-    loads_test.addArtifactArg(exe);
-    loads_test.setCwd(b.path("."));
-    loads_test.expectExitCode(0);
-    loads_test.has_side_effects = true;
-    const runs_test = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec bash tests/test_runs.sh" });
-    runs_test.addArtifactArg(exe);
-    runs_test.setCwd(b.path("."));
-    runs_test.expectExitCode(0);
-    runs_test.has_side_effects = true;
-    const used_test = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec bash tests/test_used.sh" });
-    used_test.addArtifactArg(exe);
-    used_test.setCwd(b.path("."));
-    used_test.expectExitCode(0);
-    used_test.has_side_effects = true;
-    const usage_test = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec bash tests/test_usage.sh" });
-    usage_test.addArtifactArg(exe);
-    usage_test.setCwd(b.path("."));
-    usage_test.expectExitCode(0);
-    usage_test.has_side_effects = true;
-    const pending_test = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec bash tests/test_pending.sh" });
-    pending_test.addArtifactArg(exe);
-    pending_test.setCwd(b.path("."));
-    pending_test.expectExitCode(0);
-    pending_test.has_side_effects = true;
-    const json_schema_test = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec bash tests/test_json_schemas.sh" });
-    json_schema_test.addArtifactArg(exe);
-    json_schema_test.setCwd(b.path("."));
-    json_schema_test.expectExitCode(0);
-    json_schema_test.has_side_effects = true;
-    const test_bundle_test = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec bash tests/test_test_bundle.sh" });
-    test_bundle_test.addArtifactArg(exe);
-    test_bundle_test.setCwd(b.path("."));
-    test_bundle_test.expectExitCode(0);
-    test_bundle_test.has_side_effects = true;
-    const lifecycle_test = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec bash tests/test_lifecycle.sh" });
-    lifecycle_test.addArtifactArg(exe);
-    lifecycle_test.setCwd(b.path("."));
-    lifecycle_test.expectExitCode(0);
-    lifecycle_test.has_side_effects = true;
     const stable_output_test = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec bash tests/test_output_stability.sh" });
     stable_output_test.addArtifactArg(exe);
     stable_output_test.setCwd(b.path("."));
     stable_output_test.expectExitCode(0);
     stable_output_test.has_side_effects = true;
-    const failures_test = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec bash tests/test_failures.sh" });
-    failures_test.addArtifactArg(exe);
-    failures_test.setCwd(b.path("."));
-    failures_test.expectExitCode(0);
-    failures_test.has_side_effects = true;
     const metrics_test = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec bash tests/test_metrics.sh" });
     metrics_test.addArtifactArg(test_ops_exe);
     metrics_test.setCwd(b.path("."));
@@ -155,16 +125,6 @@ pub fn build(b: *std.Build) void {
     fsync_test.setCwd(b.path("."));
     fsync_test.expectExitCode(0);
     fsync_test.has_side_effects = true;
-    const report_utf8_test = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec bash tests/test_report_utf8_safety.sh" });
-    report_utf8_test.addArtifactArg(exe);
-    report_utf8_test.setCwd(b.path("."));
-    report_utf8_test.expectExitCode(0);
-    report_utf8_test.has_side_effects = true;
-    const modulerc_safety_test = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec bash tests/test_lifecycle_modulerc_safety.sh" });
-    modulerc_safety_test.addArtifactArg(exe);
-    modulerc_safety_test.setCwd(b.path("."));
-    modulerc_safety_test.expectExitCode(0);
-    modulerc_safety_test.has_side_effects = true;
 
     const formal = b.step("formal", "Check the Lean 4 proofs and the action models in formal/");
     // lean reads formal/lean-toolchain from formal/.
@@ -174,7 +134,7 @@ pub fn build(b: *std.Build) void {
     lean_pin.has_side_effects = true;
     lean_pin.expectExitCode(0);
     formal.dependOn(&lean_pin.step);
-    const lean_good = [_][]const u8{ "FailuresPass.lean", "FailuresQuiet.lean", "OpenLogs.lean", "FollowList.lean" };
+    const lean_good = [_][]const u8{ "FailuresPass.lean", "FailuresQuiet.lean", "OpenLogs.lean", "FollowList.lean", "CliSchema.lean", "CliHarness.lean", "BundleRead.lean", "RebuildSet.lean", "LifecycleGate.lean", "ModulercLine.lean", "LoadsRecord.lean", "RunsMatch.lean", "UsedPrefix.lean", "UsageSince.lean", "UsageNames.lean", "PendingMark.lean", "ReportUtf8.lean" };
     for (lean_good) |file| {
         const run = b.addSystemCommand(&.{ "lean", file });
         run.setCwd(b.path("formal"));
@@ -204,6 +164,40 @@ pub fn build(b: *std.Build) void {
         .{ .file = "FollowList-broken-calls.lean", .match = "Tactic `rfl` failed" },
         .{ .file = "FollowList-broken-absent.lean", .match = "Tactic `decide` proved that the proposition" },
         .{ .file = "FollowList-broken-closed.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "CliSchema-broken-accept.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "CliSchema-broken-type.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "CliSchema-broken-minimum.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "LifecycleGate-broken-observe.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "LifecycleGate-broken-unchecked.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "LifecycleGate-broken-dependents.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "LifecycleGate-broken-keep.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "LifecycleGate-broken-absent.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "CliHarness-broken.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "CliHarness-broken-skip.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "BundleRead-broken.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "BundleRead-broken-silent.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "RebuildSet-broken.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "RebuildSet-broken-skip.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "ModulercLine-broken-newline.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "ModulercLine-broken-raw.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "ModulercLine-broken-quote.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "LoadsRecord-broken-fields.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "LoadsRecord-broken-host.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "RunsMatch-broken-base.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "RunsMatch-broken-other.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "RunsMatch-broken-link.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "UsedPrefix-broken-slash.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "UsedPrefix-broken-neighbour.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "UsageSince-broken-old.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "UsageSince-broken-timeless.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "UsageSince-broken-both.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "UsageNames-broken-twins.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "PendingMark-broken-installed.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "PendingMark-broken-failed.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "ReportUtf8-broken-copy.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "ReportUtf8-broken-ascii.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "ReportUtf8-broken-control.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "ReportUtf8-broken-delete.lean", .match = "Tactic `decide` proved that the proposition" },
     };
     for (lean_broken) |item| {
         const run = b.addSystemCommand(&.{ "lean", item.file });
@@ -234,6 +228,43 @@ pub fn build(b: *std.Build) void {
         .{ .model = "formal/FollowList.tla", .cfg = "formal/FollowList-broken-scan.cfg", .meta = ".zig-cache/tlc-follow-scan", .code = 12, .expect = &.{ "Error: Invariant NoListing is violated.", "State 2: <Lookup", "listings = 1", "The depth of the complete state graph search is 2." } },
         .{ .model = "formal/FollowList.tla", .cfg = "formal/FollowList-broken-type.cfg", .meta = ".zig-cache/tlc-follow-type", .code = 12, .expect = &.{ "Error: Invariant TypeOK is violated.", "State 2: <Lookup", "pc = \"bogus\"", "The depth of the complete state graph search is 2." } },
         .{ .model = "formal/FollowList.tla", .cfg = "formal/FollowList-broken-absent.cfg", .meta = ".zig-cache/tlc-follow-absent", .code = 12, .expect = &.{ "Error: Invariant NoOpenOfOther is violated.", "State 3: <Open", "opened = TRUE", "found = \"absent\"", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/CliHarness.tla", .cfg = "formal/CliHarness.cfg", .meta = ".zig-cache/tlc-cli", .code = 0, .expect = &.{ "Model checking completed. No error has been found.", "10 states generated, 5 distinct states found", "The depth of the complete state graph search is 5." } },
+        .{ .model = "formal/CliHarness.tla", .cfg = "formal/CliHarness-broken.cfg", .meta = ".zig-cache/tlc-cli-broken", .code = 12, .expect = &.{ "Error: Invariant CompareAfterRun is violated.", "State 3: <Compare", "ran = FALSE", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/CliHarness.tla", .cfg = "formal/CliHarness-broken-skip.cfg", .meta = ".zig-cache/tlc-cli-broken-skip", .code = 12, .expect = &.{ "Error: Invariant RanIsCompared is violated.", "State 4: <Finish", "pc = \"done\"", "compared = FALSE", "The depth of the complete state graph search is 4." } },
+        .{ .model = "formal/LifecycleGate.tla", .cfg = "formal/LifecycleGate.cfg", .meta = ".zig-cache/tlc-lifecycle", .code = 0, .expect = &.{ "Model checking completed. No error has been found.", "16 states generated, 8 distinct states found", "The depth of the complete state graph search is 5." } },
+        .{ .model = "formal/LifecycleGate.tla", .cfg = "formal/LifecycleGate-broken-dependents.cfg", .meta = ".zig-cache/tlc-lifecycle-broken-dependents", .code = 12, .expect = &.{ "Error: Invariant RemoveAfterGates is violated.", "State 5: <Remove", "deps = 1", "action = \"remove\"", "The depth of the complete state graph search is 5." } },
+        .{ .model = "formal/LifecycleGate.tla", .cfg = "formal/LifecycleGate-broken-absent.cfg", .meta = ".zig-cache/tlc-lifecycle-broken-absent", .code = 12, .expect = &.{ "Error: Invariant RemoveAfterGates is violated.", "State 4: <Remove", "listed = FALSE", "The depth of the complete state graph search is 4." } },
+        .{ .model = "formal/CliSchema.tla", .cfg = "formal/CliSchema.cfg", .meta = ".zig-cache/tlc-cli-schema", .code = 0, .expect = &.{ "Model checking completed. No error has been found.", "16 states generated, 8 distinct states found", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/CliSchema.tla", .cfg = "formal/CliSchema-broken-kind.cfg", .meta = ".zig-cache/tlc-cli-schema-broken-kind", .code = 12, .expect = &.{ "Error: Invariant AcceptedIsInteger is violated.", "State 2: <Check", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/CliSchema.tla", .cfg = "formal/CliSchema-broken-minimum.cfg", .meta = ".zig-cache/tlc-cli-schema-broken-minimum", .code = 12, .expect = &.{ "Error: Invariant AcceptedMeetsMinimum is violated.", "State 2: <Check", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/CliSchema.tla", .cfg = "formal/CliSchema-broken-accept.cfg", .meta = ".zig-cache/tlc-cli-schema-broken-accept", .code = 12, .expect = &.{ "Error: Invariant ValidIsAccepted is violated.", "State 2: <Check", "accepted = FALSE", "kind = \"integer\"", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/LifecycleGate.tla", .cfg = "formal/LifecycleGate-broken.cfg", .meta = ".zig-cache/tlc-lifecycle-broken", .code = 12, .expect = &.{ "Error: Invariant RemoveAfterGates is violated.", "State 2: <Remove", "action = \"remove\"", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/ModulercEmit.tla", .cfg = "formal/ModulercEmit.cfg", .meta = ".zig-cache/tlc-modulerc", .code = 0, .expect = &.{ "Model checking completed. No error has been found.", "6 states generated, 3 distinct states found", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/ModulercEmit.tla", .cfg = "formal/ModulercEmit-broken.cfg", .meta = ".zig-cache/tlc-modulerc-broken", .code = 12, .expect = &.{ "Error: Invariant CommentIsEscaped is violated.", "State 2: <Emit", "escaped = FALSE", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/BundleRead.tla", .cfg = "formal/BundleRead.cfg", .meta = ".zig-cache/tlc-bundle", .code = 0, .expect = &.{ "Model checking completed. No error has been found.", "8 states generated, 6 distinct states found", "The depth of the complete state graph search is 5." } },
+        .{ .model = "formal/BundleRead.tla", .cfg = "formal/BundleRead-broken-silent.cfg", .meta = ".zig-cache/tlc-bundle-broken-silent", .code = 12, .expect = &.{ "Error: Invariant BothReadsReport is violated.", "State 4: <Finish", "reported = FALSE", "finished = TRUE", "The depth of the complete state graph search is 4." } },
+        .{ .model = "formal/BundleRead.tla", .cfg = "formal/BundleRead-broken.cfg", .meta = ".zig-cache/tlc-bundle-broken", .code = 12, .expect = &.{ "Error: Invariant ReportedAfterBoth is violated.", "State 2: <Report", "reported = TRUE", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/LoadsRecord.tla", .cfg = "formal/LoadsRecord.cfg", .meta = ".zig-cache/tlc-loads", .code = 0, .expect = &.{ "Model checking completed. No error has been found.", "6 states generated, 3 distinct states found", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/LoadsRecord.tla", .cfg = "formal/LoadsRecord-broken.cfg", .meta = ".zig-cache/tlc-loads-broken", .code = 12, .expect = &.{ "Error: Invariant OnlyRecords is violated.", "State 3: <TakeJunk", "junk = TRUE", "kept = 2", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/RunsMatch.tla", .cfg = "formal/RunsMatch.cfg", .meta = ".zig-cache/tlc-runs", .code = 0, .expect = &.{ "Model checking completed. No error has been found.", "6 states generated, 3 distinct states found", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/RunsMatch.tla", .cfg = "formal/RunsMatch-broken.cfg", .meta = ".zig-cache/tlc-runs-broken", .code = 12, .expect = &.{ "Error: Invariant LinkSkipped is violated.", "State 3: <TakeLink", "runs = 2", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/UsedPrefix.tla", .cfg = "formal/UsedPrefix.cfg", .meta = ".zig-cache/tlc-used", .code = 0, .expect = &.{ "Model checking completed. No error has been found.", "8 states generated, 4 distinct states found", "The depth of the complete state graph search is 4." } },
+        .{ .model = "formal/UsedPrefix.tla", .cfg = "formal/UsedPrefix-broken-neighbour.cfg", .meta = ".zig-cache/tlc-used-neighbour", .code = 12, .expect = &.{ "Error: Invariant NeighbourOut is violated.", "State 3: <Neighbour", "hits = 2", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/UsedPrefix.tla", .cfg = "formal/UsedPrefix-broken-exit.cfg", .meta = ".zig-cache/tlc-used-exit", .code = 12, .expect = &.{ "Error: Invariant RequireNone is violated.", "State 4: <Exit", "hits = 1", "code = 0", "The depth of the complete state graph search is 4." } },
+        .{ .model = "formal/UsageSince.tla", .cfg = "formal/UsageSince.cfg", .meta = ".zig-cache/tlc-usage", .code = 0, .expect = &.{ "Model checking completed. No error has been found.", "8 states generated, 4 distinct states found", "The depth of the complete state graph search is 4." } },
+        .{ .model = "formal/UsageSince.tla", .cfg = "formal/UsageSince-broken-old.cfg", .meta = ".zig-cache/tlc-usage-old", .code = 12, .expect = &.{ "Error: Invariant SinceDropsOld is violated.", "State 2: <Old", "old_kept = TRUE", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/UsageSince.tla", .cfg = "formal/UsageSince-broken-timeless.cfg", .meta = ".zig-cache/tlc-usage-timeless", .code = 12, .expect = &.{ "Error: Invariant SinceDropsTimeless is violated.", "State 4: <Timeless", "timeless_kept = TRUE", "The depth of the complete state graph search is 4." } },
+        .{ .model = "formal/UsageNames.tla", .cfg = "formal/UsageNames.cfg", .meta = ".zig-cache/tlc-usage-names", .code = 0, .expect = &.{ "Model checking completed. No error has been found.", "6 states generated, 3 distinct states found", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/UsageNames.tla", .cfg = "formal/UsageNames-broken.cfg", .meta = ".zig-cache/tlc-usage-names-broken", .code = 12, .expect = &.{ "Error: Invariant TwinsStayTwo is violated.", "State 3: <Second", "records = 1", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/PendingMark.tla", .cfg = "formal/PendingMark.cfg", .meta = ".zig-cache/tlc-pending", .code = 0, .expect = &.{ "Model checking completed. No error has been found.", "8 states generated, 4 distinct states found", "The depth of the complete state graph search is 4." } },
+        .{ .model = "formal/PendingMark.tla", .cfg = "formal/PendingMark-broken.cfg", .meta = ".zig-cache/tlc-pending-broken", .code = 12, .expect = &.{ "Error: Invariant InstalledStays is violated.", "State 4: <Failed", "builds = 3", "The depth of the complete state graph search is 4." } },
+        .{ .model = "formal/ReportUtf8.tla", .cfg = "formal/ReportUtf8.cfg", .meta = ".zig-cache/tlc-utf8", .code = 0, .expect = &.{ "Model checking completed. No error has been found.", "8 states generated, 4 distinct states found", "The depth of the complete state graph search is 4." } },
+        .{ .model = "formal/ReportUtf8.tla", .cfg = "formal/ReportUtf8-broken-delete.cfg", .meta = ".zig-cache/tlc-utf8-broken-delete", .code = 12, .expect = &.{ "Error: Invariant NoRawDelete is violated.", "State 3: <Emit", "out = 127", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/ReportUtf8.tla", .cfg = "formal/ReportUtf8-broken-control.cfg", .meta = ".zig-cache/tlc-utf8-broken-control", .code = 12, .expect = &.{ "Error: Invariant NoRawControl is violated.", "State 2: <Emit", "out = 1", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/ReportUtf8.tla", .cfg = "formal/ReportUtf8-broken.cfg", .meta = ".zig-cache/tlc-utf8-broken", .code = 12, .expect = &.{ "Error: Invariant NoRawBad is violated.", "State 4: <Emit", "out = 255", "The depth of the complete state graph search is 4." } },
+        .{ .model = "formal/RebuildSet.tla", .cfg = "formal/RebuildSet.cfg", .meta = ".zig-cache/tlc-rebuild", .code = 0, .expect = &.{ "Model checking completed. No error has been found.", "6 states generated, 5 distinct states found", "The depth of the complete state graph search is 5." } },
+        .{ .model = "formal/RebuildSet.tla", .cfg = "formal/RebuildSet-broken.cfg", .meta = ".zig-cache/tlc-rebuild-broken", .code = 12, .expect = &.{ "Error: Invariant WriteBeforeRead is violated.", "State 3: <Read", "written = FALSE", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/RebuildSet.tla", .cfg = "formal/RebuildSet-broken-skip.cfg", .meta = ".zig-cache/tlc-rebuild-broken-skip", .code = 12, .expect = &.{ "Error: Invariant WrittenSetIsRead is violated.", "State 4: <Finish", "pc = \"done\"", "read = FALSE", "written = TRUE", "The depth of the complete state graph search is 4." } },
     };
     for (tla_runs) |item| {
         const run = b.addSystemCommand(&.{
@@ -261,23 +292,11 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run the unit tests, the command-line suites and the expected-output cases");
     test_step.dependOn(&b.addRunArtifact(unit).step);
+    test_step.dependOn(&cli_run.step);
     test_step.dependOn(&suite.step);
     test_step.dependOn(&diff.step);
-    test_step.dependOn(&why.step);
-    test_step.dependOn(&which.step);
-    test_step.dependOn(&loads_test.step);
-    test_step.dependOn(&runs_test.step);
-    test_step.dependOn(&used_test.step);
-    test_step.dependOn(&usage_test.step);
-    test_step.dependOn(&pending_test.step);
-    test_step.dependOn(&json_schema_test.step);
-    test_step.dependOn(&test_bundle_test.step);
-    test_step.dependOn(&lifecycle_test.step);
     test_step.dependOn(&stable_output_test.step);
-    test_step.dependOn(&failures_test.step);
     test_step.dependOn(&metrics_test.step);
     test_step.dependOn(&crash_safety.step);
     test_step.dependOn(&fsync_test.step);
-    test_step.dependOn(&report_utf8_test.step);
-    test_step.dependOn(&modulerc_safety_test.step);
 }

@@ -154,3 +154,241 @@ That state has `opened = TRUE` and `found = "absent"`.
 The depth of that search is 3.
 
 The sync commit is develop `576354e6117e2425f5f4851508fba286372d3c38`.
+
+`formal/CliSchema.lean` models `Checker.check` in `tests/cli/schema.zig`.
+An integer field at its minimum is accepted.
+A string is not an integer.
+An integer below its minimum is refused.
+`formal/CliSchema-broken-accept.lean` accepts nothing, so the minimum case is refused.
+`formal/CliSchema-broken-type.lean` treats every value as the wanted kind, so a string passes as an integer.
+`formal/CliSchema-broken-minimum.lean` ignores the minimum, so a value below it is accepted.
+`formal/CliSchema.tla` models `Checker.check` in `tests/cli/schema.zig`.
+`AcceptedIsInteger` keeps a string out of an integer field.
+`AcceptedMeetsMinimum` keeps a value below the minimum out.
+`ValidIsAccepted` accepts an integer at the minimum.
+The model checker finds 16 states, 8 of them distinct, and the depth of that search is 2.
+`formal/CliSchema-broken-kind.cfg` ignores the kind.
+The model checker on that config rejects `AcceptedIsInteger` at state 2.
+The depth of that search is 2.
+`formal/CliSchema-broken-minimum.cfg` ignores the minimum.
+The model checker on that config rejects `AcceptedMeetsMinimum` at state 2.
+The depth of that search is 2.
+`formal/CliSchema-broken-accept.cfg` refuses an integer at the minimum.
+The model checker on that config rejects `ValidIsAccepted` at state 2.
+That state has `accepted = FALSE` and `kind = "integer"`.
+The depth of that search is 2.
+
+`formal/CliHarness.lean` models `Fixture.runWith` in `tests/cli/harness.zig`.
+The comparison follows the run.
+`formal/CliHarness-broken.lean` compares before the run.
+A finished run is compared.
+`formal/CliHarness-broken-skip.lean` leaves a finished run uncompared.
+Lean rejects `a_run_is_compared` on that file.
+`formal/CliHarness.tla` models `Fixture.runWith` in `tests/cli/harness.zig`.
+The comparison follows the run.
+`RanIsCompared` compares a finished run.
+The model checker finds 10 states, 5 of them distinct, and the depth of that search is 5.
+`formal/CliHarness-broken.cfg` compares before the run.
+The model checker on that config rejects `CompareAfterRun` at state 3.
+That state has `ran = FALSE`.
+The depth of that search is 3.
+`formal/CliHarness-broken-skip.cfg` finishes a run without comparing it.
+The model checker on that config rejects `RanIsCompared` at state 4.
+That state has `pc = "done"` and `compared = FALSE`.
+The depth of that search is 4.
+
+`formal/LifecycleGate.lean` models the candidate-remove gate in `cmdLifecycle` in `src/lifecycle.zig`.
+Removal needs an observation, a dependent check, a listed easyconfig, and no dependents.
+`listed` holds when the easyconfig is in `rebuild_info.changed` and is absent from `rebuild_info.missing`.
+`deps` counts the dependents after the module's own name is dropped.
+An idle install with no dependents is removed.
+An easyconfig absent from the rebuild set is forbidden.
+`formal/LifecycleGate-broken-observe.lean` removes an unobserved install.
+`formal/LifecycleGate-broken-unchecked.lean` removes before the dependent check.
+`formal/LifecycleGate-broken-dependents.lean` removes an install that still has a dependent.
+`formal/LifecycleGate-broken-keep.lean` keeps an idle install that has no dependents.
+`formal/LifecycleGate-broken-absent.lean` removes an easyconfig absent from the rebuild set.
+`formal/LifecycleGate.tla` models the same gate as an order.
+A remove follows the observation, the dependent check and the listing of the easyconfig.
+`RemoveAfterGates` also keeps a remove away from an install that still has a dependent.
+The model checker finds 16 states, 8 of them distinct, and the depth of that search is 5.
+`formal/LifecycleGate-broken-dependents.cfg` removes an install that still has a dependent.
+The model checker on that config rejects `RemoveAfterGates` at state 5.
+That state has `deps = 1` and `action = "remove"`.
+The depth of that search is 5.
+`formal/LifecycleGate-broken.cfg` removes from the start.
+The model checker on that config rejects `RemoveAfterGates` at state 2.
+That state has `action = "remove"`.
+The depth of that search is 2.
+`formal/LifecycleGate-broken-absent.cfg` removes an easyconfig that is absent from the rebuild set.
+The model checker on that config rejects `RemoveAfterGates` at state 4.
+That state has `listed = FALSE`.
+The depth of that search is 4.
+
+`formal/ModulercLine.lean` models `escapeLua` in `src/lifecycle.zig`.
+`formatModulerc` calls `escapeLua` before it writes a comment line.
+A hostile name stays one line, keeps no raw newline, and escapes a quote.
+`formal/ModulercLine-broken-newline.lean` copies the name unchanged, so the line splits.
+`formal/ModulercLine-broken-raw.lean` copies the newline through.
+`formal/ModulercLine-broken-quote.lean` leaves a quote unescaped.
+`formal/ModulercEmit.tla` models that the comment is written after the escape.
+The model checker finds 6 states, 3 of them distinct, and the depth of that search is 3.
+`formal/ModulercEmit-broken.cfg` writes the comment from the raw name.
+The model checker on that config rejects `CommentIsEscaped` at state 2.
+That state has `escaped = FALSE`.
+The depth of that search is 2.
+
+`formal/BundleRead.lean` models `cmdTestCompare` in `src/test_bundle.zig`.
+A difference is reported after both bundles have been read.
+`formal/BundleRead-broken.lean` reports after one read.
+Both reads produce a report.
+`formal/BundleRead-broken-silent.lean` reports nothing after both reads.
+Lean rejects `both_reads_report` on that file.
+`formal/BundleRead.tla` models `cmdTestCompare` in `src/test_bundle.zig`.
+A difference is reported after both bundles have been read.
+`BothReadsReport` reports once both bundles have been read.
+The model checker finds 8 states, 6 of them distinct, and the depth of that search is 5.
+`formal/BundleRead-broken-silent.cfg` finishes after both reads and reports nothing.
+The model checker on that config rejects `BothReadsReport` at state 4.
+That state has `reported = FALSE` and `finished = TRUE`.
+The depth of that search is 4.
+`formal/BundleRead-broken.cfg` reports before either read.
+The model checker on that config rejects `ReportedAfterBoth` at state 2.
+That state has `reported = TRUE`.
+The depth of that search is 2.
+
+`formal/LoadsRecord.lean` models `parseRecord` in `src/loads.zig`.
+Five fields make a record.
+A line that misses the host is not a record.
+`formal/LoadsRecord-broken-fields.lean` refuses a line that has all five fields.
+`formal/LoadsRecord-broken-host.lean` treats a missing host as present.
+`formal/LoadsRecord.tla` models `formatLoads` in `src/loads.zig`.
+`OnlyRecords` keeps a line that is not a record out of the report.
+The model checker finds 6 states, 3 of them distinct, and the depth of that search is 3.
+`formal/LoadsRecord-broken.cfg` keeps that line.
+The model checker on that config rejects `OnlyRecords` at state 3.
+That state has `junk = TRUE`.
+The depth of that search is 3.
+
+`formal/RunsMatch.lean` models `execMatches` and `scanOne` in `src/runs.zig`.
+The basename matches.
+Another name does not.
+A link record stays out of the count.
+`formal/RunsMatch-broken-base.lean` drops the basename match.
+`formal/RunsMatch-broken-other.lean` keeps the other name.
+`formal/RunsMatch-broken-link.lean` keeps the link record.
+`formal/RunsMatch.tla` models `scanOne` in `src/runs.zig`.
+`LinkSkipped` keeps a link record out of the count.
+The model checker finds 6 states, 3 of them distinct, and the depth of that search is 3.
+`formal/RunsMatch-broken.cfg` keeps the link record.
+The model checker on that config rejects `LinkSkipped` at state 3.
+That state has `runs = 2`.
+The depth of that search is 3.
+
+`formal/UsedPrefix.lean` models `underPrefix` in `src/used.zig`.
+A trailing slash still matches the prefix.
+A neighbour prefix is outside it.
+`formal/UsedPrefix-broken-slash.lean` drops the trailing-slash match.
+`formal/UsedPrefix-broken-neighbour.lean` counts the neighbour.
+`formal/UsedPrefix.tla` models `underPrefix` and `cmdUsed` in `src/used.zig`.
+`NeighbourOut` keeps a neighbour path out of the hit count.
+`RequireNone` makes `--require-none` exit when a hit was counted.
+The model checker finds 8 states, 4 of them distinct, and the depth of that search is 4.
+`formal/UsedPrefix-broken-neighbour.cfg` counts the neighbour.
+The model checker on that config rejects `NeighbourOut` at state 3.
+That state has `hits = 2`.
+The depth of that search is 3.
+`formal/UsedPrefix-broken-exit.cfg` exits zero when a hit was counted.
+The model checker on that config rejects `RequireNone` at state 4.
+That state has `code = 0`.
+The depth of that search is 4.
+
+`formal/UsageSince.lean` models `ApplyCtx.onHit` and `usage_cli` in `src/usage.zig`.
+`ApplyCtx.onHit` drops an older hit under `--since`.
+It also drops a timeless hit.
+`usage_cli` refuses `--unused` together with `--active`.
+`formal/UsageSince-broken-old.lean` keeps the older hit.
+`formal/UsageSince-broken-timeless.lean` keeps the timeless hit.
+`formal/UsageSince-broken-both.lean` accepts both selections.
+`formal/UsageSince.tla` models `ApplyCtx.onHit` in `src/usage.zig`.
+`SinceDropsOld` keeps the older hit out.
+`SinceDropsTimeless` keeps the timeless hit out.
+The model checker finds 8 states, 4 of them distinct, and the depth of that search is 4.
+`formal/UsageSince-broken-old.cfg` keeps the older hit.
+The model checker on that config rejects `SinceDropsOld` at state 2.
+That state has `old_kept = TRUE`.
+The depth of that search is 2.
+`formal/UsageSince-broken-timeless.cfg` keeps the timeless hit.
+The model checker on that config rejects `SinceDropsTimeless` at state 4.
+That state has `timeless_kept = TRUE`.
+The depth of that search is 4.
+
+`formal/UsageNames.lean` models `inventory` in `src/usage.zig`.
+Two directory names that differ only in a byte that is not UTF-8 stay two records.
+`formal/UsageNames-broken-twins.lean` compares the printed form instead.
+`formal/UsageNames.tla` models `inventory` in `src/usage.zig`.
+`TwinsStayTwo` keeps two such names as two records.
+The model checker finds 6 states, 3 of them distinct, and the depth of that search is 3.
+`formal/UsageNames-broken.cfg` compares the printed form.
+The model checker on that config rejects `TwinsStayTwo` at state 3.
+That state has `records = 1`.
+The depth of that search is 3.
+
+`formal/PendingMark.lean` models `scanBracketStatus` in `src/pending.zig`.
+An installed mark is not still to build.
+A failed mark is still to build.
+`formal/PendingMark-broken-installed.lean` treats the installed mark as still to build.
+`formal/PendingMark-broken-failed.lean` treats the failed mark as installed.
+`formal/PendingMark.tla` models `scanBracketStatus` in `src/pending.zig`.
+`InstalledStays` keeps the installed mark out of the build count.
+The model checker finds 8 states, 4 of them distinct, and the depth of that search is 4.
+`formal/PendingMark-broken.cfg` counts the installed mark.
+The model checker on that config rejects `InstalledStays` at state 4.
+That state has `builds = 3`.
+The depth of that search is 4.
+
+`formal/ReportUtf8.lean` models `emit` in `src/utf8_text.zig`.
+A byte that is not UTF-8 is replaced by U+FFFD.
+An ASCII byte stays as it is.
+With `one_line` false, a control below 32 other than TAB, LF and CR is replaced by U+FFFD.
+DEL is replaced by U+FFFD.
+`formal/ReportUtf8-broken-control.lean` keeps that control.
+`formal/ReportUtf8-broken-delete.lean` keeps DEL.
+`formal/ReportUtf8-broken-copy.lean` copies the bad byte through.
+`formal/ReportUtf8-broken-ascii.lean` replaces the ASCII byte.
+`formal/ReportUtf8.tla` models `emit` in `src/utf8_text.zig`.
+`NoRawBad` keeps the raw bad byte out of the output.
+The model checker finds 8 states, 4 of them distinct, and the depth of that search is 4.
+`NoRawControl` keeps a raw control byte out of the output.
+`NoRawDelete` keeps a raw DEL out of the output.
+`formal/ReportUtf8-broken-delete.cfg` copies DEL into the output.
+The model checker on that config rejects `NoRawDelete` at state 3.
+That state has `out = 127`.
+The depth of that search is 3.
+`formal/ReportUtf8-broken-control.cfg` copies the control byte into the output.
+The model checker on that config rejects `NoRawControl` at state 2.
+That state has `out = 1`.
+The depth of that search is 2.
+`formal/ReportUtf8-broken.cfg` copies the bad byte into the output.
+The model checker on that config rejects `NoRawBad` at state 4.
+That state has `out = 255`.
+The depth of that search is 4.
+
+`formal/RebuildSet.lean` models `run` in `tests/cli/eb_stack_double.zig`.
+`runEbStackRebuildSet` in `src/lifecycle.zig` reads `rebuild-set.json` after `run` writes it.
+`formal/RebuildSet-broken.lean` reads the report before it is written.
+A written set is read.
+`formal/RebuildSet-broken-skip.lean` leaves a written set unread.
+Lean rejects `a_written_set_is_read` on that file.
+`formal/RebuildSet.tla` models `run` in `tests/cli/eb_stack_double.zig`.
+`WriteBeforeRead` has `runEbStackRebuildSet` read `rebuild-set.json` after `run` writes it.
+`WrittenSetIsRead` says a finished run has read the written set.
+The model checker finds 6 states, 5 of them distinct, and the depth of that search is 5.
+`formal/RebuildSet-broken.cfg` reads the report before it is written.
+The model checker on that config rejects `WriteBeforeRead` at state 3.
+That state has `written = FALSE`.
+The depth of that search is 3.
+`formal/RebuildSet-broken-skip.cfg` finishes after the write and skips the read.
+The model checker on that config rejects `WrittenSetIsRead` at state 4.
+That state has `pc = "done"` and `read = FALSE`.
+The depth of that search is 4.
