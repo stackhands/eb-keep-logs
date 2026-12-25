@@ -89,13 +89,15 @@ otherwise lose, and keep the pipeline's log tree bounded.
       --json
           Print one line of JSON instead, with schema_version 1.
   eb-keep-logs history PACKAGE [--target TARGET] [--since DATE]
-                       [--until DATE] [--failed] [--root ROOT] [--json]
+                       [--until DATE] [--failed] [--slowest N]
+                       [--root ROOT] [--json]
       Say how each kept build of PACKAGE went, oldest run first: success,
       failed or unknown, and how long EasyBuild took, from its output.
-      PACKAGE is an easyconfig's name or its start up to a dash, as hello
-      or hello-2.12.1 for hello-2.12.1-GCCcore-14.2.0, or a module name, as
-      hello/2.12.1; hello also takes hello-world-1.0. Zig build only.
-      PACKAGE and the options come in any order.
+      --slowest N lists at most N builds that recorded a duration,
+      slowest first. PACKAGE is an easyconfig's name or its start up to a
+      dash, as hello or hello-2.12.1 for hello-2.12.1-GCCcore-14.2.0, or a
+      module name, as hello/2.12.1; hello also takes hello-world-1.0. Zig
+      build only. PACKAGE and the options come in any order.
       --target TARGET, --target=TARGET
           Only the builds in each run's directory TARGET. Default: those in
           each run's own directory and in every directory in it.
@@ -107,11 +109,18 @@ otherwise lose, and keep the pipeline's log tree bounded.
           YYYYMMDD_HHMMSS). Default: none.
       --failed
           Only list failed builds.
+      --slowest N, --slowest=N
+          List at most N kept builds of PACKAGE that recorded a duration,
+          slowest first. Equal durations keep the older kept build first.
+          N is decimal digits, and a value that does not fit is refused.
+          This only reads. Default: list every kept build, oldest run
+          first.
       --root ROOT, --root=ROOT
           The directory that holds the runs. Default: the current
           directory.
       --json
           Print one line of JSON instead, with schema_version 1.
+          With --slowest, that document is the slowest listing.
   eb-keep-logs failures [--package PACKAGE] [--target TARGET]
                         [--since DATE] [--until DATE] [--root ROOT]
                         [--causes] [--json]

@@ -123,6 +123,10 @@ eb-keep-logs failures --package hello --since 2026-11-17 --root /srv/build-logs
 `why` reads the logs a run kept, as `failed` kept them or `rotate` compressed them, and prints for each failed easyconfig its package and easyconfig, the EasyBuild step it failed in, EasyBuild's message, and the line of its log that shows the error, the first compiler or linker error or else EasyBuild's own error line, with the path, the line number and three lines either side.
 For a failure class, feed the kept log to eb-stack.
 `history` lists each kept build of a package, run by run, with its outcome and how long EasyBuild took, and accepts `--since`, `--until` and `--failed`.
+`history --slowest N` lists at most N kept builds that recorded a duration, slowest first, and only reads.
+Equal durations keep the older kept build first.
+`--target`, `--since`, `--until` and `--failed` choose the builds that ranking sees.
+A count larger than that set lists every build in it that recorded a duration.
 `failures` lists failed builds across runs with their failed EasyBuild step and duration, filtered by `--package`, `--target`, `--since` and `--until`; `why` accepts `--package`, `--since` and `--until` as well.
 `failures --causes` groups those builds by the EasyBuild step and the error line, most frequent first, and only reads.
 The cause key leaves off ANSI colour, a session-log time and logger location, a trailing duration, and where EasyBuild reported the error.

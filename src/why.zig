@@ -2,8 +2,10 @@
 //! and say why its builds failed: for each, the EasyBuild step it failed
 //! in, EasyBuild's message, and the line of its log that shows the error,
 //! with the lines around it. `history`: how each kept build of a package
-//! went, run by run, from EasyBuild's output. `failures`: list failed
-//! builds across runs under `--root`, filtered by recipe or date.
+//! went, run by run, from EasyBuild's output. `history --slowest N` lists
+//! at most N of those builds that recorded a duration, slowest first.
+//! Equal durations keep the older kept build first. `failures`: list
+//! failed builds across runs under `--root`, filtered by recipe or date.
 //! `--causes` groups those builds by the EasyBuild step and the error line.
 const std = @import("std");
 const linux = std.os.linux;
@@ -1162,12 +1164,15 @@ const why_help =
 ;
 
 const history_help =
-    \\eb-keep-logs history PACKAGE [--target TARGET] [--since DATE] [--until DATE] [--failed] [--root ROOT] [--json]
+    \\eb-keep-logs history PACKAGE [--target TARGET] [--since DATE] [--until DATE] [--failed] [--slowest N] [--root ROOT] [--json]
     \\
     \\PACKAGE is the easyconfig's name without .eb, or NAME/VERSION.
     \\--root defaults to the current directory. A run is a directory named YYYYMMDD_HHMMSS.
     \\--target reads only that directory of each run. --since and --until bound
-    \\runs by date. --failed lists only failed builds. --json prints one document.
+    \\runs by date. --failed lists only failed builds. --slowest N lists at most
+    \\N builds that recorded a duration, slowest first. Equal durations keep the
+    \\older kept build first. --json prints one document, that listing when
+    \\--slowest is set.
     \\
 ;
 
@@ -1303,6 +1308,7 @@ const date_missing: []const cli_parse.Missing = &.{
 
 const history_missing: []const cli_parse.Missing = date_missing ++ [_]cli_parse.Missing{
     .{ .name = "PACKAGE", .msg = "history needs PACKAGE: the easyconfig name without .eb, or NAME/VERSION" },
+    .{ .name = "slowest", .msg = "--slowest needs a count" },
 };
 
 const why_cli = cli_parse.make(.{
@@ -1339,6 +1345,7 @@ const history_cli = cli_parse.make(.{
         cli_parse.filled("until"),
         cli_parse.filled("root"),
         cli_parse.flag("failed"),
+        cli_parse.filled("slowest"),
         cli_parse.flag("json"),
     },
     .positionals = &.{cli_parse.one("PACKAGE", false)},
@@ -1485,18 +1492,13 @@ fn writeRow(w: *std.Io.Writer, cells: [5][]const u8, widths: [4]usize) std.Io.Wr
     try w.print("{s}\n", .{cells[4]});
 }
 
-fn writeHistory(w: *std.Io.Writer, r: HistoryReport) std.Io.Writer.Error!void {
-    const total = r.builds.len;
-    try w.print("{s}: {d} build{s} under {s}", .{ r.package, total, plural(total), r.root });
-    if (total > 0) try w.print(": {d} succeeded, {d} failed", .{ r.counts.success, r.counts.failed });
-    if (r.counts.unknown > 0) try w.print(", {d} unknown", .{r.counts.unknown});
-    try w.writeAll("\n");
-    if (total == 0) return;
+fn writeKeptTable(w: *std.Io.Writer, builds: []const Kept) std.Io.Writer.Error!void {
+    if (builds.len == 0) return;
     const header = [5][]const u8{ "RUN", "TARGET", "OUTCOME", "DURATION", "NAME" };
     var widths: [4]usize = undefined;
     for (header[0..4], &widths) |h, *n| n.* = h.len;
     var buf: [24]u8 = undefined;
-    for (r.builds) |b| {
+    for (builds) |b| {
         const target: []const u8 = b.target orelse "-";
         widths[0] = @max(widths[0], b.run.len);
         widths[1] = @max(widths[1], target.len);
@@ -1505,12 +1507,24 @@ fn writeHistory(w: *std.Io.Writer, r: HistoryReport) std.Io.Writer.Error!void {
     }
     try w.writeAll("\n");
     try writeRow(w, header, widths);
-    for (r.builds) |b| try writeRow(w, .{ b.run, b.target orelse "-", @tagName(b.outcome), durationText(&buf, b.duration_s), b.name }, widths);
+    for (builds) |b| try writeRow(w, .{ b.run, b.target orelse "-", @tagName(b.outcome), durationText(&buf, b.duration_s), b.name }, widths);
 }
 
-/// `history PACKAGE [--target TARGET] [--since DATE] [--until DATE] [--failed] [--root ROOT] [--json]`:
-/// print how each build of PACKAGE kept under ROOT went, oldest run first. Returns 0
-/// once its arguments are accepted, whatever it could read; a refused
+fn writeHistory(w: *std.Io.Writer, r: HistoryReport) std.Io.Writer.Error!void {
+    const total = r.builds.len;
+    try w.print("{s}: {d} build{s} under {s}", .{ r.package, total, plural(total), r.root });
+    if (total > 0) try w.print(": {d} succeeded, {d} failed", .{ r.counts.success, r.counts.failed });
+    if (r.counts.unknown > 0) try w.print(", {d} unknown", .{r.counts.unknown});
+    try w.writeAll("\n");
+    try writeKeptTable(w, r.builds);
+}
+
+/// `history PACKAGE [--target TARGET] [--since DATE] [--until DATE] [--failed] [--slowest N] [--root ROOT] [--json]`:
+/// print how each build of PACKAGE kept under ROOT went, oldest run first.
+/// `--slowest N` lists at most N of those builds that recorded a duration, slowest first.
+/// Equal durations keep the older kept build first.
+/// The command only reads.
+/// Returns 0 once its arguments are accepted, whatever it could read; a refused
 /// invocation exits 2.
 pub fn cmdHistory(gpa: Allocator, args: []const [:0]const u8) u8 {
     var parsed = switch (history_cli.takeOrHelp(gpa, args)) {
@@ -1523,10 +1537,12 @@ pub fn cmdHistory(gpa: Allocator, args: []const [:0]const u8) u8 {
     const since_raw = parsed.value("since");
     const until_raw = parsed.value("until");
     const failed_only = parsed.seen("failed");
+    const slowest_raw = parsed.value("slowest");
     const root_arg = parsed.value("root");
     const as_json = parsed.seen("json");
     if (package_s.len == 0) die("PACKAGE must not be empty", .{});
     const date_filter = DateFilter.init(since_raw, until_raw);
+    const slowest_n: ?usize = if (slowest_raw) |raw| parseSlowest(raw) else null;
 
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
@@ -1574,6 +1590,18 @@ pub fn cmdHistory(gpa: Allocator, args: []const [:0]const u8) u8 {
             }
         }
     }
+    if (slowest_n) |n| {
+        const picked = slowestBuilds(arena, kept.items, n) catch die(oom, .{});
+        const report: SlowestReport = .{
+            .package = utf8(arena, package_s) catch die(oom, .{}),
+            .root = utf8(arena, root_s) catch die(oom, .{}),
+            .slowest = n,
+            .counts = countsOf(picked),
+            .builds = picked,
+        };
+        emit(gpa, report, as_json, writeSlowest);
+        return 0;
+    }
     const report: HistoryReport = .{
         .package = utf8(arena, package_s) catch die(oom, .{}),
         .root = utf8(arena, root_s) catch die(oom, .{}),
@@ -1582,6 +1610,64 @@ pub fn cmdHistory(gpa: Allocator, args: []const [:0]const u8) u8 {
     };
     emit(gpa, report, as_json, writeHistory);
     return 0;
+}
+
+const DurationRank = struct {
+    duration_s: u64,
+    index: usize,
+};
+
+fn parseSlowest(raw: []const u8) usize {
+    if (!isNumber(raw)) die("--slowest needs a count", .{});
+    return std.fmt.parseInt(usize, raw, 10) catch die("--slowest needs a count", .{});
+}
+
+/// At most `n` builds from `builds` that recorded a duration, slowest first.
+/// A build EasyBuild left without a duration stays out.
+/// Equal durations keep the order `builds` already has.
+fn slowestBuilds(arena: Allocator, builds: []const Kept, n: usize) Allocator.Error![]const Kept {
+    if (n == 0) return try arena.alloc(Kept, 0);
+    var ranked: std.ArrayList(DurationRank) = .empty;
+    defer ranked.deinit(arena);
+    for (builds, 0..) |b, i| {
+        const d = b.duration_s orelse continue;
+        try ranked.append(arena, .{ .duration_s = d, .index = i });
+    }
+    std.mem.sort(DurationRank, ranked.items, {}, struct {
+        fn before(_: void, a: DurationRank, b: DurationRank) bool {
+            if (a.duration_s != b.duration_s) return a.duration_s > b.duration_s;
+            return a.index < b.index;
+        }
+    }.before);
+    const take = @min(n, ranked.items.len);
+    const out = try arena.alloc(Kept, take);
+    for (ranked.items[0..take], 0..) |rank, i| out[i] = builds[rank.index];
+    return out;
+}
+
+fn countsOf(builds: []const Kept) Counts {
+    var counts: Counts = .{};
+    for (builds) |b| counts.add(b.outcome);
+    return counts;
+}
+
+const SlowestReport = struct {
+    schema_version: u32 = schema_version,
+    kind: []const u8 = "history-slowest",
+    package: []const u8,
+    root: []const u8,
+    slowest: usize,
+    counts: Counts,
+    builds: []const Kept,
+};
+
+fn writeSlowest(w: *std.Io.Writer, r: SlowestReport) std.Io.Writer.Error!void {
+    const total = r.builds.len;
+    try w.print("{s}: {d} slowest build{s} under {s}", .{ r.package, total, plural(total), r.root });
+    if (total > 0) try w.print(": {d} succeeded, {d} failed", .{ r.counts.success, r.counts.failed });
+    if (r.counts.unknown > 0) try w.print(", {d} unknown", .{r.counts.unknown});
+    try w.writeAll("\n");
+    try writeKeptTable(w, r.builds);
 }
 
 const FailedRunItem = struct {
@@ -2101,6 +2187,82 @@ fn emitFailures(gpa: Allocator, args: []const [:0]const u8, keep: ?*std.ArrayLis
 }
 
 const testing = std.testing;
+
+fn keptForRank(duration: ?u64, name: []const u8) Kept {
+    return .{
+        .run = "run",
+        .target = "target",
+        .name = name,
+        .outcome = .success,
+        .duration_s = duration,
+        .log = "log",
+    };
+}
+
+test "slowestBuilds keeps at most n and no omitted build is slower" {
+    const gpa = testing.allocator;
+    const builds = [_]Kept{
+        keptForRank(10, "a"),
+        keptForRank(40, "b"),
+        keptForRank(null, "undated"),
+        keptForRank(40, "d"),
+        keptForRank(25, "e"),
+        keptForRank(5, "f"),
+    };
+    const picked = try slowestBuilds(gpa, &builds, 3);
+    defer gpa.free(picked);
+    try testing.expectEqual(@as(usize, 3), picked.len);
+    try testing.expectEqualStrings("b", picked[0].name);
+    try testing.expectEqualStrings("d", picked[1].name);
+    try testing.expectEqualStrings("e", picked[2].name);
+    const floor = picked[picked.len - 1].duration_s.?;
+    for (builds) |b| {
+        var chosen = false;
+        for (picked) |p| if (std.mem.eql(u8, p.name, b.name)) {
+            chosen = true;
+        };
+        if (chosen) continue;
+        if (b.duration_s) |d| try testing.expect(d <= floor);
+    }
+    const none = try slowestBuilds(gpa, &builds, 0);
+    defer gpa.free(none);
+    try testing.expectEqual(@as(usize, 0), none.len);
+    const timed = try slowestBuilds(gpa, &builds, 9);
+    defer gpa.free(timed);
+    try testing.expectEqual(@as(usize, 5), timed.len);
+    try testing.expectEqualStrings("b", timed[0].name);
+    try testing.expectEqualStrings("d", timed[1].name);
+    try testing.expectEqualStrings("e", timed[2].name);
+    try testing.expectEqualStrings("a", timed[3].name);
+    try testing.expectEqualStrings("f", timed[4].name);
+    const ties = [_]Kept{
+        keptForRank(10, "short"),
+        keptForRank(30, "older"),
+        keptForRank(5, "shorter"),
+        keptForRank(30, "newer"),
+        keptForRank(null, "missing"),
+    };
+    const one = try slowestBuilds(gpa, &ties, 1);
+    defer gpa.free(one);
+    try testing.expectEqualStrings("older", one[0].name);
+    const bound = one[0].duration_s.?;
+    for (ties) |row| {
+        if (std.mem.eql(u8, row.name, one[0].name)) continue;
+        if (row.duration_s) |d| try testing.expect(d <= bound);
+    }
+    const both = try slowestBuilds(gpa, &ties, 8);
+    defer gpa.free(both);
+    try testing.expectEqual(@as(usize, 4), both.len);
+    try testing.expectEqualStrings("older", both[0].name);
+    try testing.expectEqualStrings("newer", both[1].name);
+    try testing.expectEqualStrings("short", both[2].name);
+    try testing.expectEqualStrings("shorter", both[3].name);
+    const zero = try slowestBuilds(gpa, &[_]Kept{ keptForRank(0, "zero"), keptForRank(null, "absent") }, 3);
+    defer gpa.free(zero);
+    try testing.expectEqual(@as(usize, 1), zero.len);
+    try testing.expectEqualStrings("zero", zero[0].name);
+    try testing.expectEqual(@as(u64, 0), zero[0].duration_s.?);
+}
 
 test "isCompilerOrLinkerError: a compiler's error at a source line, a linker's error" {
     for ([_][]const u8{
