@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://stackhands.github.io/eb-keep-logs/reference/json/failure-causes.schema.json",
+  "title": "eb-keep-logs failures --causes --json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "kind", "root", "package", "target", "since", "until", "counts", "causes"],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "kind": { "type": "string", "const": "failure-causes" },
+    "root": { "type": "string" },
+    "package": { "type": ["string", "null"] },
+    "target": { "type": ["string", "null"] },
+    "since": { "type": ["string", "null"] },
+    "until": { "type": ["string", "null"] },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["failed", "causes"],
+      "properties": {
+        "failed": { "type": "integer", "minimum": 0 },
+        "causes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "causes": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/cause" }
+    }
+  },
+  "$defs": {
+    "cause": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count", "step", "error"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 1 },
+        "step": { "type": ["string", "null"] },
+        "error": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

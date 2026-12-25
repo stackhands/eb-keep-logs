@@ -52,6 +52,7 @@ test "report commands match their JSON Schema files" {
     try accept(&fx, "why", &.{ "why", "--json", try fx.fmt("{s}/20261117_041222", .{logs}) });
     try accept(&fx, "history", &.{ "history", "--json", "--root", logs, "hello-2.12.1-GCCcore-13.3.0" });
     try accept(&fx, "failures", &.{ "failures", "--json", "--root", logs, "--package", "hello", "--since", "2026-11-17" });
+    try accept(&fx, "failure-causes", &.{ "failures", "--causes", "--json", "--root", logs, "--package", "hello", "--since", "2026-11-17" });
     try accept(&fx, "loads", &.{ "loads", "--module", "GROMACS/2024.1", "--json", try fx.path("moduleUsage.log") });
     try accept(&fx, "runs", &.{ "runs", "--exec", "gmx", "--json", try fx.path("runs.json") });
     try accept(&fx, "pending", &.{ "pending", "--json", try fx.path("dry.txt") });

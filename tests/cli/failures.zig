@@ -108,4 +108,133 @@ test "failures, why and history refuse a bad filter and failures help names a ru
     try harness.expectCode(help, 0);
     try harness.expectErr(help, "");
     try std.testing.expectEqual(@as(usize, 1), harness.countContaining(help.stdout, "YYYYMMDD_HHMMSS"));
+    try std.testing.expectEqual(@as(usize, 3), harness.countContaining(help.stdout, "--causes"));
+}
+
+test "failures --causes groups seeded logs by step and error line" {
+    var fx = try harness.Fixture.init("failures-causes");
+    defer fx.deinit();
+    _ = try fx.mkdir("tree/20260102_000000/cpu");
+    _ = try fx.mkdir("tree/20260102_000001/cpu");
+    _ = try fx.mkdir("tree/20260102_000002/cpu");
+    const build_err =
+        \\src/hello.c:12: error: expected ';' before '}' token
+        \\== FAILED: Installation ended unsuccessfully: shell command failed in build step (took 4 secs)
+        \\
+    ;
+    const fetch_err =
+        \\== FAILED: Installation ended unsuccessfully: Checksum verification failed in fetch step (took 9 secs)
+        \\
+    ;
+    _ = try fx.write("tree/20260102_000000/cpu/aa.stdout.log", build_err);
+    _ = try fx.write("tree/20260102_000001/cpu/bb.stdout.log", build_err);
+    _ = try fx.write("tree/20260102_000001/cpu/ok-build.stdout.log", "== COMPLETED: Installation ended successfully (took 2 secs)\n");
+    _ = try fx.write("tree/20260102_000002/cpu/cc.stdout.log", fetch_err);
+    const root = try fx.path("tree");
+
+    const listed = try fx.run(&.{ "failures", "--root", root });
+    try harness.expectCode(listed, 0);
+    try harness.expectErr(listed, "");
+    try std.testing.expectEqualStrings(try fx.fmt("{s}: 3 failed builds in 3 runs", .{root}), harness.lineAt(listed.stdout, 0));
+
+    const grouped = try fx.run(&.{ "failures", "--root", root, "--causes" });
+    try harness.expectCode(grouped, 0);
+    try harness.expectErr(grouped, "");
+    const text = try fx.fmt(
+        \\{s}: 3 failed builds in 2 causes
+        \\
+        \\COUNT  STEP   ERROR
+        \\    2  build  src/hello.c:12: error: expected ';' before '}}' token
+        \\    1  fetch  == FAILED: Installation ended unsuccessfully: Checksum verification failed in fetch step
+    , .{root});
+    try harness.expectOut(grouped, text);
+
+    const json = try fx.run(&.{ "failures", "--root", root, "--causes", "--json" });
+    try harness.expectCode(json, 0);
+    try harness.expectErr(json, "");
+    const doc = try fx.json(json.stdout);
+    try harness.expectInt(try harness.get(doc, "schema_version"), 1);
+    try harness.expectStr(try harness.get(doc, "kind"), "failure-causes");
+    const counts = try harness.get(doc, "counts");
+    try harness.expectInt(try harness.get(counts, "failed"), 3);
+    try harness.expectInt(try harness.get(counts, "causes"), 2);
+    const causes = try harness.get(doc, "causes");
+    try std.testing.expectEqual(@as(usize, 2), causes.array.items.len);
+    var sum: i64 = 0;
+    for (causes.array.items) |item| sum += try harness.int(try harness.get(item, "count"));
+    try std.testing.expectEqual(@as(i64, 3), sum);
+    try harness.expectStr(try harness.get(try harness.at(causes, 0), "step"), "build");
+    try harness.expectStr(try harness.get(try harness.at(causes, 0), "error"), "src/hello.c:12: error: expected ';' before '}' token");
+
+    const none = try fx.run(&.{ "failures", "--root", root, "--causes", "--package", "absent" });
+    try harness.expectOut(none, try fx.fmt("{s}: 0 failed builds in 0 causes", .{root}));
+}
+
+test "failures --causes groups one failure logged at two times" {
+    var fx = try harness.Fixture.init("failures-causes-time");
+    defer fx.deinit();
+    _ = try fx.mkdir("tree/20260102_000000/cpu");
+    _ = try fx.mkdir("tree/20260103_010203/cpu");
+    const early =
+        \\== 2026-11-17 04:09:25,312 easyblock.py:5068 INFO Starting build step
+        \\== 2026-11-17 04:09:25,758 build_log.py:233 ERROR EasyBuild encountered an error: shell command 'make ...' failed with exit code 2 in build step for hello.eb (at easybuild/framework/easyblock.py:5266 in run_all_steps)
+        \\== 2026-11-17 04:09:25,759 build_log.py:330 INFO FAILED: Installation ended unsuccessfully: shell command 'make ...' failed with exit code 2 in build step for hello.eb (took 3 mins 6 secs)
+        \\
+    ;
+    const later =
+        \\== 2026-12-01 01:02:03,004 easyblock.py:5100 INFO Starting build step
+        \\== 2026-12-01 01:02:03,100 build_log.py:240 ERROR EasyBuild encountered an error: shell command 'make ...' failed with exit code 2 in build step for hello.eb (at easybuild/framework/easyblock.py:5300 in run_all_steps)
+        \\== 2026-12-01 01:02:03,101 build_log.py:330 INFO FAILED: Installation ended unsuccessfully: shell command 'make ...' failed with exit code 2 in build step for hello.eb (took 48 secs)
+        \\
+    ;
+    _ = try fx.write("tree/20260102_000000/cpu/aa.failed.ebout.log", early);
+    _ = try fx.write("tree/20260103_010203/cpu/bb.failed.ebout.log", later);
+    const root = try fx.path("tree");
+    const failure = "EasyBuild encountered an error: shell command 'make ...' failed with exit code 2 in build step for hello.eb";
+
+    const grouped = try fx.run(&.{ "failures", "--root", root, "--causes" });
+    try harness.expectCode(grouped, 0);
+    try harness.expectErr(grouped, "");
+    const text = try fx.fmt(
+        \\{s}: 2 failed builds in 1 cause
+        \\
+        \\COUNT  STEP   ERROR
+        \\    2  build  {s}
+    , .{ root, failure });
+    try harness.expectOut(grouped, text);
+
+    const json = try fx.run(&.{ "failures", "--root", root, "--causes", "--json" });
+    try harness.expectCode(json, 0);
+    const doc = try fx.json(json.stdout);
+    try harness.expectStr(try harness.get(doc, "kind"), "failure-causes");
+    const counts = try harness.get(doc, "counts");
+    try harness.expectInt(try harness.get(counts, "failed"), 2);
+    try harness.expectInt(try harness.get(counts, "causes"), 1);
+    const causes = try harness.get(doc, "causes");
+    try std.testing.expectEqual(@as(usize, 1), causes.array.items.len);
+    try harness.expectInt(try harness.get(try harness.at(causes, 0), "count"), 2);
+    try harness.expectStr(try harness.get(try harness.at(causes, 0), "step"), "build");
+    try harness.expectStr(try harness.get(try harness.at(causes, 0), "error"), failure);
+}
+
+test "failures --causes groups one coloured failure of two durations" {
+    var fx = try harness.Fixture.init("failures-causes-colour");
+    defer fx.deinit();
+    _ = try fx.mkdir("tree/20260104_000000/cpu");
+    _ = try fx.mkdir("tree/20260105_000000/cpu");
+    _ = try fx.write("tree/20260104_000000/cpu/aa.stdout.log", "\x1b[31m== FAILED: Installation ended unsuccessfully: shell command failed in build step (took 3 mins 6 secs)\x1b[0m\n");
+    _ = try fx.write("tree/20260105_000000/cpu/bb.stdout.log", "\x1b[1;31m== FAILED: Installation ended unsuccessfully: shell command failed in build step (took 48 secs)\x1b[0m\n");
+    const root = try fx.path("tree");
+    const failure = "== FAILED: Installation ended unsuccessfully: shell command failed in build step";
+
+    const grouped = try fx.run(&.{ "failures", "--root", root, "--causes" });
+    try harness.expectCode(grouped, 0);
+    try harness.expectErr(grouped, "");
+    const text = try fx.fmt(
+        \\{s}: 2 failed builds in 1 cause
+        \\
+        \\COUNT  STEP   ERROR
+        \\    2  build  {s}
+    , .{ root, failure });
+    try harness.expectOut(grouped, text);
 }

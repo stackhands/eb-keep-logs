@@ -113,10 +113,13 @@ otherwise lose, and keep the pipeline's log tree bounded.
       --json
           Print one line of JSON instead, with schema_version 1.
   eb-keep-logs failures [--package PACKAGE] [--target TARGET]
-                        [--since DATE] [--until DATE] [--root ROOT] [--json]
+                        [--since DATE] [--until DATE] [--root ROOT]
+                        [--causes] [--json]
       List failed builds across runs under --root, oldest run first.
       Each row gives the run, target, failed step, duration and build
-      name. Zig build only. Options come in any order.
+      name. --causes groups those builds by the EasyBuild step and the
+      error line, most frequent first. Zig build only. Options come in
+      any order.
       --package PACKAGE, --package=PACKAGE
           Only failed builds matching PACKAGE (an easyconfig name
           without .eb, a prefix up to a dash, or NAME/VERSION). Default:
@@ -133,8 +136,13 @@ otherwise lose, and keep the pipeline's log tree bounded.
       --root ROOT, --root=ROOT
           The directory that holds the runs. Default: the current
           directory.
+      --causes
+          Group the failed builds by the EasyBuild step and the error
+          line, and print each group with its count, most frequent
+          first. This only reads. Default: list each failed build.
       --json
           Print one line of JSON instead, with schema_version 1.
+          With --causes, that document is the grouping.
   eb-keep-logs loads --module NAME [--json] FILE
       Print who loaded NAME, from Lmod's ModuleUsageTracking lines in FILE.
       Each record is user=USER module=NAME path=PATH host=HOST time=TIME,
