@@ -134,7 +134,7 @@ pub fn build(b: *std.Build) void {
     lean_pin.has_side_effects = true;
     lean_pin.expectExitCode(0);
     formal.dependOn(&lean_pin.step);
-    const lean_good = [_][]const u8{ "FailuresPass.lean", "FailuresQuiet.lean", "OpenLogs.lean", "FollowList.lean", "CliSchema.lean", "CliHarness.lean", "BundleRead.lean", "RebuildSet.lean", "LifecycleGate.lean", "ModulercLine.lean", "LoadsRecord.lean", "RunsMatch.lean", "UsedPrefix.lean", "UsageSince.lean", "UsageNames.lean", "PendingMark.lean", "ReportUtf8.lean" };
+    const lean_good = [_][]const u8{ "FailuresPass.lean", "FailuresQuiet.lean", "HistorySlowest.lean", "OpenLogs.lean", "FollowList.lean", "CliSchema.lean", "CliHarness.lean", "BundleRead.lean", "RebuildSet.lean", "LifecycleGate.lean", "ModulercLine.lean", "LoadsRecord.lean", "RunsMatch.lean", "UsedPrefix.lean", "UsageSince.lean", "UsageNames.lean", "PendingMark.lean", "ReportUtf8.lean" };
     for (lean_good) |file| {
         const run = b.addSystemCommand(&.{ "lean", file });
         run.setCwd(b.path("formal"));
@@ -198,6 +198,7 @@ pub fn build(b: *std.Build) void {
         .{ .file = "ReportUtf8-broken-ascii.lean", .match = "Tactic `decide` proved that the proposition" },
         .{ .file = "ReportUtf8-broken-control.lean", .match = "Tactic `decide` proved that the proposition" },
         .{ .file = "ReportUtf8-broken-delete.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "HistorySlowest-broken.lean", .match = "Tactic `decide` proved that the proposition" },
     };
     for (lean_broken) |item| {
         const run = b.addSystemCommand(&.{ "lean", item.file });
@@ -265,6 +266,11 @@ pub fn build(b: *std.Build) void {
         .{ .model = "formal/RebuildSet.tla", .cfg = "formal/RebuildSet.cfg", .meta = ".zig-cache/tlc-rebuild", .code = 0, .expect = &.{ "Model checking completed. No error has been found.", "6 states generated, 5 distinct states found", "The depth of the complete state graph search is 5." } },
         .{ .model = "formal/RebuildSet.tla", .cfg = "formal/RebuildSet-broken.cfg", .meta = ".zig-cache/tlc-rebuild-broken", .code = 12, .expect = &.{ "Error: Invariant WriteBeforeRead is violated.", "State 3: <Read", "written = FALSE", "The depth of the complete state graph search is 3." } },
         .{ .model = "formal/RebuildSet.tla", .cfg = "formal/RebuildSet-broken-skip.cfg", .meta = ".zig-cache/tlc-rebuild-broken-skip", .code = 12, .expect = &.{ "Error: Invariant WrittenSetIsRead is violated.", "State 4: <Finish", "pc = \"done\"", "read = FALSE", "written = TRUE", "The depth of the complete state graph search is 4." } },
+        .{ .model = "formal/HistorySlowest.tla", .cfg = "formal/HistorySlowest.cfg", .meta = ".zig-cache/tlc-slowest", .code = 0, .expect = &.{ "Model checking completed. No error has been found.", "6 states generated, 5 distinct states found", "The depth of the complete state graph search is 5." } },
+        .{ .model = "formal/HistorySlowest.tla", .cfg = "formal/HistorySlowest-broken.cfg", .meta = ".zig-cache/tlc-slowest-broken", .code = 12, .expect = &.{ "Error: Invariant SelectionWritesNothing is violated.", "State 2: <Select", "written = TRUE", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/HistorySlowest.tla", .cfg = "formal/HistorySlowest-broken-limit.cfg", .meta = ".zig-cache/tlc-slowest-broken-limit", .code = 12, .expect = &.{ "Error: Invariant AtMostN is violated.", "State 4: <Select", "taken = 3", "The depth of the complete state graph search is 4." } },
+        .{ .model = "formal/HistorySlowest.tla", .cfg = "formal/HistorySlowest-broken-order.cfg", .meta = ".zig-cache/tlc-slowest-broken-order", .code = 12, .expect = &.{ "Error: Invariant NoOmittedSlower is violated.", "State 2: <Select", "taken = 1", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/HistorySlowest.tla", .cfg = "formal/HistorySlowest-broken-tie.cfg", .meta = ".zig-cache/tlc-slowest-broken-tie", .code = 12, .expect = &.{ "Error: Invariant OlderKeptFirst is violated.", "State 2: <Select", "taken = 1", "The depth of the complete state graph search is 2." } },
     };
     for (tla_runs) |item| {
         const run = b.addSystemCommand(&.{

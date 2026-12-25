@@ -392,3 +392,33 @@ The depth of that search is 3.
 The model checker on that config rejects `WrittenSetIsRead` at state 4.
 That state has `pc = "done"` and `read = FALSE`.
 The depth of that search is 4.
+
+`formal/HistorySlowest.lean` covers `slowestBuilds` and `cmdHistory` in `src/why.zig`.
+The selection holds at most N builds for every list of builds.
+No omitted build is slower than a selected build, for every list of builds.
+Equal durations keep the older build first, for every list of builds.
+`formal/HistorySlowest-broken.lean` ranks the shortest durations first and keeps one build past N.
+Equal durations in that file keep the newer build first.
+Lean must reject `selection_holds_at_most_n` and `no_omitted_build_is_slower` on that file.
+`formal/HistorySlowest.tla` covers the same two functions.
+`SelectionWritesNothing` says the selection writes nothing.
+`AtMostN` says the selection holds at most N builds.
+`NoOmittedSlower` says no omitted build is slower than a selected build.
+`OlderKeptFirst` says equal durations keep the older kept build first.
+The model checker finds 6 states, 5 of them distinct, and the depth of that search is 5.
+`formal/HistorySlowest-broken.cfg` writes during the selection.
+The model checker on that config rejects `SelectionWritesNothing` at state 2.
+That state has `written = TRUE`.
+The depth of that search is 2.
+`formal/HistorySlowest-broken-limit.cfg` keeps selecting after N builds.
+The model checker on that config rejects `AtMostN` at state 4.
+That state has `taken = 3`.
+The depth of that search is 4.
+`formal/HistorySlowest-broken-order.cfg` ranks the durations shortest first.
+The model checker on that config rejects `NoOmittedSlower` at state 2.
+That state has `taken = 1`.
+The depth of that search is 2.
+`formal/HistorySlowest-broken-tie.cfg` keeps the newer build first when durations are equal.
+The model checker on that config rejects `OlderKeptFirst` at state 2.
+That state has `taken = 1`.
+The depth of that search is 2.
