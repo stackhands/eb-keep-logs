@@ -20,12 +20,13 @@ The schemas use draft 2020-12; a new =schema_version= may drop or rename a key, 
 | =runs=   | =docs/orgmode/reference/json/runs.schema.json= |
 | =used=   | =docs/orgmode/reference/json/used.schema.json= |
 | =usage=     | =docs/orgmode/reference/json/usage.schema.json= |
+| =usage --top= | =docs/orgmode/reference/json/usage-top.schema.json= |
 | =pending=   | =docs/orgmode/reference/json/pending.schema.json= |
 | =test-bundle= | =docs/orgmode/reference/json/test-bundle.schema.json= |
 | =test-compare= | =docs/orgmode/reference/json/test-compare.schema.json= |
 | =lifecycle= | =docs/orgmode/reference/json/lifecycle.schema.json= |
 
-Field names and semantics for =why=, =history=, =failures=, =used=, =usage= and =lifecycle= are under [[file:cli.org][The eb-keep-logs command]].
+Field names and semantics for =why=, =history=, =failures=, =used=, =usage=, =usage --top= and =lifecycle= are under [[file:cli.org][The eb-keep-logs command]].
 =loads=, =runs=, =pending=, =test-bundle= and =test-compare= document their JSON shape in the same page.
 
 ** See also

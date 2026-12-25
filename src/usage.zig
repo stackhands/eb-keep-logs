@@ -257,6 +257,28 @@ fn rows(gpa: Allocator, table: *Table, selection: Selection) ![]Row {
     return try out.toOwnedSlice(gpa);
 }
 
+fn moreHits(_: void, a: Row, b: Row) bool {
+    if (a.package.hits != b.package.hits) return a.package.hits > b.package.hits;
+    return lessThan({}, a, b);
+}
+
+/// At most `n` installed modules with a hit, most hits first.
+/// A module with no hit stays out.
+/// Equal hit counts keep the Name/Version order `rows` uses.
+fn topRows(gpa: Allocator, table: *Table, n: u16) ![]Row {
+    var out: std.ArrayList(Row) = .empty;
+    errdefer out.deinit(gpa);
+    var it = table.valueIterator();
+    while (it.next()) |pkg| {
+        if (pkg.hits == 0) continue;
+        try out.append(gpa, .{ .package = pkg.* });
+    }
+    std.mem.sort(Row, out.items, {}, moreHits);
+    const keep = @min(out.items.len, @as(usize, n));
+    if (keep < out.items.len) out.shrinkRetainingCapacity(keep);
+    return try out.toOwnedSlice(gpa);
+}
+
 fn formatText(gpa: Allocator, selected_rows: []const Row, selection: Selection) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
@@ -342,9 +364,76 @@ fn formatJson(
     return try out.toOwnedSlice();
 }
 
+const JsonTopReport = struct {
+    schema_version: u32 = 1,
+    kind: []const u8 = "usage-top",
+    software: []const u8,
+    modules: []const u8,
+    since: ?[]const u8,
+    selection: []const u8 = "top",
+    top: u16,
+    packages: []const JsonPackage,
+};
+
+fn formatTopJson(
+    gpa: Allocator,
+    software: []const u8,
+    modules: []const u8,
+    since: ?[]const u8,
+    n: u16,
+    selected_rows: []const Row,
+) ![]u8 {
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var packages: std.ArrayList(JsonPackage) = .empty;
+    defer packages.deinit(gpa);
+    for (selected_rows) |row| {
+        const pkg = row.package;
+        try packages.append(gpa, .{
+            .name = try utf8_text.utf8(arena, pkg.name),
+            .version = try utf8_text.utf8(arena, pkg.version),
+            .module = try utf8_text.utf8(arena, pkg.module),
+            .active = pkg.hits > 0,
+            .hits = pkg.hits,
+            .last = if (pkg.last.len > 0) try utf8_text.utf8(arena, pkg.last) else null,
+        });
+    }
+    const report: JsonTopReport = .{
+        .software = try utf8_text.utf8(arena, software),
+        .modules = try utf8_text.utf8(arena, modules),
+        .since = since,
+        .top = n,
+        .packages = packages.items,
+    };
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    try std.json.Stringify.value(report, .{}, &out.writer);
+    try out.writer.writeAll("\n");
+    return try out.toOwnedSlice();
+}
+
 fn finiteEpoch(gpa: Allocator, raw: []const u8) Allocator.Error!cli_parse.ValidationResult {
     const number = std.fmt.parseFloat(f64, raw) catch return .{ .err = try gpa.dupe(u8, "epoch") };
     if (!std.math.isFinite(number) or number < 0) return .{ .err = try gpa.dupe(u8, "epoch") };
+    return .ok;
+}
+
+fn parseTop(raw: []const u8) ?u16 {
+    if (raw.len == 0) return null;
+    var n: u32 = 0;
+    for (raw) |byte| {
+        if (byte < '0' or byte > '9') return null;
+        const digit: u32 = byte - '0';
+        if (n > 6553 or (n == 6553 and digit > 5)) return null;
+        n = n * 10 + digit;
+    }
+    if (n < 1) return null;
+    return @intCast(n);
+}
+
+fn topCount(gpa: Allocator, raw: []const u8) Allocator.Error!cli_parse.ValidationResult {
+    if (parseTop(raw) == null) return .{ .err = try gpa.dupe(u8, "count") };
     return .ok;
 }
 
@@ -357,6 +446,7 @@ const usage_cli = cli_parse.make(.{
         cli_parse.checked(cli_parse.strict("since"), finiteEpoch),
         cli_parse.flag("unused"),
         cli_parse.flag("active"),
+        cli_parse.checked(cli_parse.strict("top"), topCount),
         cli_parse.flag("json"),
     },
     .mutually_exclusive = &.{
@@ -365,12 +455,15 @@ const usage_cli = cli_parse.make(.{
     .positionals = &.{cli_parse.oneOrMore("FILE")},
     .missing = &.{
         .{ .name = "since", .msg = "--since needs an epoch" },
+        .{ .name = "top", .msg = "--top needs a count from 1 to 65535" },
         .{ .name = "FILE", .msg = "usage needs a record file" },
     },
 });
 
 /// `usage --software DIR --modules DIR [--since EPOCH]
-/// [--unused | --active] [--json] FILE...`.
+/// [--unused | --active] [--top N] [--json] FILE...`.
+/// `--top N` lists at most N installed modules with a hit, most hits first.
+/// `--top` with `--unused` is refused.
 pub fn cmdUsage(gpa: Allocator, args: []const []const u8) u8 {
     var parsed = usage_cli.take(gpa, args);
     defer parsed.deinit(gpa);
@@ -382,6 +475,12 @@ pub fn cmdUsage(gpa: Allocator, args: []const []const u8) u8 {
     else
         null;
     const selection: Selection = if (parsed.seen("unused")) .unused else if (parsed.seen("active")) .active else .all;
+    const top_n: ?u16 = if (parsed.value("top")) |raw|
+        parseTop(raw) orelse die("--top needs a count from 1 to 65535", .{})
+    else
+        null;
+    if (top_n != null and selection == .unused)
+        die("usage takes --top or --unused, not both", .{});
     const json_out = parsed.seen("json");
     const files = parsed.positionals;
     if (std.mem.indexOfScalar(u8, software, '\n') != null or
@@ -425,8 +524,16 @@ pub fn cmdUsage(gpa: Allocator, args: []const []const u8) u8 {
         };
     }
 
-    const selected_rows = rows(arena, &table, selection) catch die("out of memory", .{});
-    const body = if (json_out)
+    const selected_rows = if (top_n) |n|
+        topRows(arena, &table, n) catch die("out of memory", .{})
+    else
+        rows(arena, &table, selection) catch die("out of memory", .{});
+    const body = if (top_n) |n|
+        if (json_out)
+            formatTopJson(arena, software, modules, since_text, n, selected_rows) catch die("out of memory", .{})
+        else
+            formatText(arena, selected_rows, if (selection == .active) .active else .all) catch die("out of memory", .{})
+    else if (json_out)
         formatJson(arena, software, modules, since_text, selection, selected_rows) catch die("out of memory", .{})
     else
         formatText(arena, selected_rows, selection) catch die("out of memory", .{});
@@ -501,4 +608,68 @@ test "installed names that differ only in a bad byte stay two entries, replaced 
     const json = try formatJson(arena, software, "/opt/modules", null, .all, selected_rows);
     try std.testing.expect(std.unicode.utf8ValidateSlice(json));
     try std.testing.expect(std.mem.indexOf(u8, json, "\"name\":\"pkg\u{FFFD}\",\"version\":\"1.0\",\"module\":\"pkg\u{FFFD}/1.0\"") != null);
+}
+
+test "topRows keeps at most n and no omitted hit outranks a kept module" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var table: Table = .empty;
+    defer table.deinit(arena);
+    const seed = [_]struct { module: []const u8, name: []const u8, version: []const u8, hits: u64 }{
+        .{ .module = "M/1", .name = "M", .version = "1", .hits = 1 },
+        .{ .module = "A/2", .name = "A", .version = "2", .hits = 4 },
+        .{ .module = "A/1", .name = "A", .version = "1", .hits = 4 },
+        .{ .module = "Z/1", .name = "Z", .version = "1", .hits = 0 },
+        .{ .module = "B/1", .name = "B", .version = "1", .hits = 2 },
+    };
+    for (seed) |item| {
+        try table.put(arena, item.module, .{
+            .module = item.module,
+            .name = item.name,
+            .version = item.version,
+            .hits = item.hits,
+        });
+    }
+    const two = try topRows(arena, &table, 2);
+    try std.testing.expectEqual(@as(usize, 2), two.len);
+    try std.testing.expectEqualStrings("A/1", two[0].package.module);
+    try std.testing.expectEqualStrings("A/2", two[1].package.module);
+    var omitted_more: usize = 0;
+    var zero_kept: usize = 0;
+    for (seed) |item| {
+        var kept = false;
+        for (two) |row| {
+            if (std.mem.eql(u8, row.package.module, item.module)) kept = true;
+        }
+        if (item.hits == 0 and kept) zero_kept += 1;
+        if (kept or item.hits == 0) continue;
+        for (two) |row| if (item.hits > row.package.hits) {
+            omitted_more += 1;
+        };
+    }
+    try std.testing.expectEqual(@as(usize, 0), omitted_more);
+    try std.testing.expectEqual(@as(usize, 0), zero_kept);
+    const all = try topRows(arena, &table, 9);
+    try std.testing.expectEqual(@as(usize, 4), all.len);
+    try std.testing.expectEqualStrings("A/1", all[0].package.module);
+    try std.testing.expectEqualStrings("A/2", all[1].package.module);
+    try std.testing.expectEqualStrings("B/1", all[2].package.module);
+    try std.testing.expectEqualStrings("M/1", all[3].package.module);
+    const text = try formatText(arena, all, .all);
+    try std.testing.expectEqualStrings("active A/1 hits=4 last=\nactive A/2 hits=4 last=\nactive B/1 hits=2 last=\nactive M/1 hits=1 last=\n", text);
+    const names = try formatText(arena, two, .active);
+    try std.testing.expectEqualStrings("A/1\nA/2\n", names);
+    const doc = try formatTopJson(arena, "/opt/software", "/opt/modules", null, 2, two);
+    try std.testing.expect(std.mem.indexOf(u8, doc, "\"kind\":\"usage-top\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, doc, "\"selection\":\"top\",\"top\":2") != null);
+}
+
+test "parseTop takes decimal digits from 1 to 65535" {
+    try std.testing.expectEqual(@as(?u16, 1), parseTop("1"));
+    try std.testing.expectEqual(@as(?u16, 65535), parseTop("65535"));
+    try std.testing.expectEqual(@as(?u16, 7), parseTop("0000007"));
+    for ([_][]const u8{ "", "0", "65536", "99999", "+2", "-1", "1_0", "1.5", "two", " 2" }) |raw| {
+        try std.testing.expectEqual(@as(?u16, null), parseTop(raw));
+    }
 }

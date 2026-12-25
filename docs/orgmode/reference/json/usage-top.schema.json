@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://stackhands.github.io/eb-keep-logs/reference/json/usage-top.schema.json",
+  "title": "eb-keep-logs usage --top --json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "kind", "software", "modules", "since", "selection", "top", "packages"],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "kind": { "type": "string", "const": "usage-top" },
+    "software": { "type": "string" },
+    "modules": { "type": "string" },
+    "since": { "type": ["string", "null"] },
+    "selection": { "type": "string", "const": "top" },
+    "top": { "type": "integer", "minimum": 1 },
+    "packages": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/package" }
+    }
+  },
+  "$defs": {
+    "package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "module", "active", "hits", "last"],
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" },
+        "module": { "type": "string" },
+        "active": { "type": "boolean", "const": true },
+        "hits": { "type": "integer", "minimum": 1 },
+        "last": { "type": ["string", "null"] }
+      }
+    }
+  }
+}
