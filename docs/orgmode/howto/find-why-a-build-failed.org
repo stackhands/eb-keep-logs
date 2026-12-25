@@ -86,6 +86,21 @@ Use this after a run in which builds failed, to see for each the EasyBuild step 
    =hello= takes every easyconfig whose name starts with =hello-=; =hello-2.12.1-GCCcore-13.3.0= takes that one alone.
    A duration of =-= is one EasyBuild did not print, as when it stopped before building; ask =why= about that run for the reason.
    Pass =--since DATE=, =--until DATE= and =--failed= to limit =history= to failed builds in a date window.
+   Pass =--slowest N= to list at most =N= builds that recorded a duration, slowest first.
+   Equal durations keep the older kept build first.
+
+   #+begin_src bash
+   eb-keep-logs history hello --root ~/build-logs --slowest 3
+   #+end_src
+
+   #+begin_example
+   hello: 3 slowest builds under /home/alice/build-logs: 1 succeeded, 2 failed
+
+   RUN              TARGET          OUTCOME  DURATION  NAME
+   20261117_040615  sapphirerapids  failed   3m06s     hello-2.12.1-GCCcore-14.2.0
+   20261117_041222  sapphirerapids  failed   2m54s     hello-2.12.1-GCCcore-13.3.0
+   20261117_042207  sapphirerapids  success  2m52s     hello-2.12.1-GCCcore-14.2.0
+   #+end_example
 5. List failed builds across runs, filtered by recipe or date:
 
    #+begin_src bash

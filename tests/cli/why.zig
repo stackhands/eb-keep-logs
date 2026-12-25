@@ -270,6 +270,96 @@ test "history lists every kept build and accepts a module name" {
     try std.testing.expectEqualStrings("hello: 11 builds under .: 3 succeeded, 8 failed", harness.lineAt(here.stdout, 0));
 }
 
+test "history --slowest lists the slowest recorded durations" {
+    var fx = try harness.Fixture.init("history-slowest");
+    defer fx.deinit();
+    const text = try fx.run(&.{ "history", "hello", "--root", logs, "--slowest", "3" });
+    try harness.expectCode(text, 0);
+    try harness.expectErr(text, "");
+    try harness.expectOut(text,
+        \\hello: 3 slowest builds under tests/fixtures/build-logs: 1 succeeded, 2 failed
+        \\
+        \\RUN              TARGET          OUTCOME  DURATION  NAME
+        \\20261117_040615  sapphirerapids  failed   3m06s     hello-2.12.1-GCCcore-14.2.0
+        \\20261117_041222  sapphirerapids  failed   2m54s     hello-2.12.1-GCCcore-13.3.0
+        \\20261117_042207  sapphirerapids  success  2m52s     hello-2.12.1-GCCcore-14.2.0
+    );
+    const wide = try fx.run(&.{ "history", "hello", "--root", logs, "--slowest=20" });
+    try harness.expectCode(wide, 0);
+    try harness.expectErr(wide, "");
+    try harness.expectOut(wide,
+        \\hello: 10 slowest builds under tests/fixtures/build-logs: 3 succeeded, 7 failed
+        \\
+        \\RUN              TARGET          OUTCOME  DURATION  NAME
+        \\20261117_040615  sapphirerapids  failed   3m06s     hello-2.12.1-GCCcore-14.2.0
+        \\20261117_041222  sapphirerapids  failed   2m54s     hello-2.12.1-GCCcore-13.3.0
+        \\20261117_042207  sapphirerapids  success  2m52s     hello-2.12.1-GCCcore-14.2.0
+        \\20261117_041222  generic         success  2m50s     hello-2.12.1-GCCcore-14.2.0
+        \\20261117_042207  sapphirerapids  success  2m40s     hello-2.12.1-GCCcore-13.3.0
+        \\20261117_041222  sapphirerapids  failed   2m33s     hello-2.12.1-GCCcore-14.2.0
+        \\20261117_040928  sapphirerapids  failed   2m30s     hello-2.12.1-GCCcore-14.2.0
+        \\20261117_040311  sapphirerapids  failed   2m24s     hello-2.12.1-GCCcore-14.2.0
+        \\20261117_035825  sapphirerapids  failed   48s       hello-2.12.1-GCCcore-14.2.0
+        \\20261117_040032  sapphirerapids  failed   41s       hello-2.12.1-GCCcore-14.2.0
+    );
+    try std.testing.expect(std.mem.indexOf(u8, wide.stdout, "20261117_040119") == null);
+    const wide_json = try fx.run(&.{ "history", "--json", "hello", "--root", logs, "--slowest", "20" });
+    try harness.expectCode(wide_json, 0);
+    const wide_doc = try fx.json(wide_json.stdout);
+    try harness.expectInt(try harness.get(wide_doc, "slowest"), 20);
+    const wide_builds = try harness.get(wide_doc, "builds");
+    try std.testing.expectEqual(@as(usize, 10), wide_builds.array.items.len);
+    try harness.expectInt(try harness.get(try harness.at(wide_builds, 0), "duration_s"), 186);
+    try harness.expectInt(try harness.get(try harness.at(wide_builds, 9), "duration_s"), 41);
+    const none = try fx.run(&.{ "history", "hello", "--root", logs, "--slowest", "0" });
+    try harness.expectOut(none, "hello: 0 slowest builds under tests/fixtures/build-logs");
+    const failed = try fx.run(&.{ "history", "--failed", "--slowest", "1", "--root", logs, "hello" });
+    try std.testing.expectEqualStrings("20261117_040615  sapphirerapids  failed   3m06s     hello-2.12.1-GCCcore-14.2.0", harness.lastLine(failed.stdout));
+    const json = try fx.run(&.{ "history", "--json", "--slowest", "3", "--root", logs, "hello" });
+    try harness.expectCode(json, 0);
+    const doc = try fx.json(json.stdout);
+    try harness.expectStr(try harness.get(doc, "kind"), "history-slowest");
+    try harness.expectInt(try harness.get(doc, "schema_version"), 1);
+    try harness.expectInt(try harness.get(doc, "slowest"), 3);
+    const builds = try harness.get(doc, "builds");
+    try std.testing.expectEqual(@as(usize, 3), builds.array.items.len);
+    try harness.expectInt(try harness.get(try harness.at(builds, 0), "duration_s"), 186);
+    try harness.expectInt(try harness.get(try harness.at(builds, 1), "duration_s"), 174);
+    try harness.expectInt(try harness.get(try harness.at(builds, 2), "duration_s"), 172);
+    const plain = try fx.run(&.{ "history", "hello", "--root", logs });
+    try harness.expectOut(plain, try fx.read(try fx.repoPath("tests/fixtures/why/history-hello.txt")));
+}
+
+test "history --slowest ranks only the builds the other filters keep" {
+    var fx = try harness.Fixture.init("history-slowest-filters");
+    defer fx.deinit();
+    const filtered = try fx.run(&.{ "history", "hello", "--root", logs, "--target", "sapphirerapids", "--since", "20261117_041222", "--until", "20261117_042207", "--failed", "--slowest", "5" });
+    try harness.expectCode(filtered, 0);
+    try harness.expectErr(filtered, "");
+    try harness.expectOut(filtered,
+        \\hello: 2 slowest builds under tests/fixtures/build-logs: 0 succeeded, 2 failed
+        \\
+        \\RUN              TARGET          OUTCOME  DURATION  NAME
+        \\20261117_041222  sapphirerapids  failed   2m54s     hello-2.12.1-GCCcore-13.3.0
+        \\20261117_041222  sapphirerapids  failed   2m33s     hello-2.12.1-GCCcore-14.2.0
+    );
+    try std.testing.expect(std.mem.indexOf(u8, filtered.stdout, "20261117_040615") == null);
+    try std.testing.expect(std.mem.indexOf(u8, filtered.stdout, "generic") == null);
+    try std.testing.expect(std.mem.indexOf(u8, filtered.stdout, "2m52s") == null);
+    const wide = try fx.run(&.{ "history", "hello", "--root", logs, "--target=sapphirerapids", "--since=20261117_041222", "--until=20261117_042207", "--failed", "--slowest=20" });
+    try harness.expectOut(wide, harness.chomp(filtered.stdout));
+    const json = try fx.run(&.{ "history", "--json", "--slowest", "5", "--target", "sapphirerapids", "--since", "20261117_041222", "--until", "20261117_042207", "--failed", "--root", logs, "hello" });
+    const doc = try fx.json(json.stdout);
+    try harness.expectInt(try harness.get(doc, "schema_version"), 1);
+    try harness.expectInt(try harness.get(doc, "slowest"), 5);
+    const builds = try harness.get(doc, "builds");
+    try std.testing.expectEqual(@as(usize, 2), builds.array.items.len);
+    try harness.expectInt(try harness.get(try harness.at(builds, 0), "duration_s"), 174);
+    try harness.expectInt(try harness.get(try harness.at(builds, 1), "duration_s"), 153);
+    try harness.expectStr(try harness.get(try harness.at(builds, 0), "outcome"), "failed");
+    try harness.expectStr(try harness.get(try harness.at(builds, 1), "name"), "hello-2.12.1-GCCcore-14.2.0");
+}
+
 test "history names a build kept in the run directory and an unread session log" {
     var fx = try harness.Fixture.init("history-flat");
     defer fx.deinit();
@@ -353,6 +443,12 @@ test "why and history refuse a bad command line and accept help" {
     try refused(&fx, "PACKAGE must not be empty", &.{ "history", "" });
     try refused(&fx, "unknown option --latest", &.{ "history", "hello", "--latest" });
     try refused(&fx, "--target needs a target", &.{ "history", "hello", "--target" });
+    try refused(&fx, "--slowest needs a count", &.{ "history", "hello", "--slowest" });
+    try refused(&fx, "--slowest needs a count", &.{ "history", "hello", "--slowest=" });
+    try refused(&fx, "--slowest needs a count", &.{ "history", "hello", "--slowest", "" });
+    try refused(&fx, "--slowest needs a count", &.{ "history", "hello", "--slowest", "n" });
+    try refused(&fx, "--slowest needs a count", &.{ "history", "hello", "--slowest", "-1" });
+    try refused(&fx, "--slowest needs a count", &.{ "history", "hello", "--slowest", "999999999999999999999" });
     try refused(&fx, try fx.fmt("ROOT {s} is not a directory", .{nope}), &.{ "history", "hello", "--root", nope });
     try helpOk(&fx, &.{ "why", "--help" });
     try helpOk(&fx, &.{ "why", "-h" });
