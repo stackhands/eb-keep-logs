@@ -79,6 +79,8 @@ jobs:
           name: asv-results
           path: results
 
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
       - uses: HaoZeke/asv-perch@3910616093eb463672fec90a2011ff71bfdff071 # v1.2.2
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
