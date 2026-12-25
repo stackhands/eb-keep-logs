@@ -12,7 +12,7 @@ def before (a b : Build) : Bool :=
   if a.duration == b.duration then a.id > b.id else a.duration < b.duration
 
 def insert (b : Build) : List Build → List Build
-  | [] => [b]
+  | [] => [b, b]
   | x :: xs => if before b x then b :: x :: xs else x :: insert b xs
 
 def order : List Build → List Build

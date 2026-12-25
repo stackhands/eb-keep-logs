@@ -316,7 +316,7 @@ theorem adjacent_marker_stays_in_the_key :
 
 theorem long_lines_share_the_clipped_key :
     causeLine near = causeLine far ∧ (causeLine near).length = lineLimit := by
-  native_decide
+  decide
 
 structure CauseKey where
   step : Option (List Byte)

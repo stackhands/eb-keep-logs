@@ -112,7 +112,7 @@ otherwise lose, and keep the pipeline's log tree bounded.
       --slowest N, --slowest=N
           List at most N kept builds of PACKAGE that recorded a duration,
           slowest first. Equal durations keep the older kept build first.
-          N is decimal digits, and a value that does not fit is refused.
+          N is a decimal integer from 0 through the largest count.
           This only reads. Default: list every kept build, oldest run
           first.
       --root ROOT, --root=ROOT

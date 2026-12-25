@@ -39,6 +39,9 @@ The sum of the group counts equals the number of failed builds.
 `formal/FailureCauses-broken.lean` drops one group.
 Lean must reject that file.
 `counts_sum_to_failed` in that file is the good theorem, word for word.
+`formal/FailureCauses-broken-sum.lean` leaves a group count unchanged.
+Lean must reject that file.
+`sumCounts_add`, `fold_sum` and `counts_sum_any` in that file keep the good statements, word for word.
 `formal/FailureCauses.tla` covers `groupCauses` and `emitCauses`.
 `Builds` is the number of failed builds.
 `GroupingWritesNothing` says the grouping writes nothing.
@@ -523,8 +526,10 @@ The selection holds at most N builds for every list of builds.
 No omitted build is slower than a selected build, for every list of builds.
 Equal durations keep the older build first, for every list of builds.
 `formal/HistorySlowest-broken.lean` ranks the shortest durations first and keeps one build past N.
+Inserting a build into an empty list duplicates that build.
 Equal durations in that file keep the newer build first.
 Lean must reject `selection_holds_at_most_n` and `no_omitted_build_is_slower` on that file.
+Lean must reject `insert_perm` and `order_perm` on that file.
 `formal/HistorySlowest.tla` covers the same two functions.
 `SelectionWritesNothing` says the selection writes nothing.
 `AtMostN` says the selection holds at most N builds.

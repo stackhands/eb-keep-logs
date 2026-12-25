@@ -1,5 +1,7 @@
+//! Build the eb-keep-logs binary and define the steps that test it.
 const std = @import("std");
 
+/// Build and install eb-keep-logs, and define the test, docs and formal steps.
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{ .default_target = .{ .abi = .musl, .cpu_model = .baseline } });
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseSafe });
@@ -149,9 +151,10 @@ pub fn build(b: *std.Build) void {
         .{ .file = "FailuresPass-broken-list.lean", .match = null },
         .{ .file = "FailuresQuiet-broken.lean", .match = null },
         .{ .file = "FailureCauses-broken.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "FailureCauses-broken-sum.lean", .match = "unsolved goals" },
         .{ .file = "CauseKey-broken-colour.lean", .match = "Tactic `decide` proved that the proposition" },
         .{ .file = "CauseKey-broken-took.lean", .match = "Tactic `decide` proved that the proposition" },
-        .{ .file = "CauseKey-broken-clip.lean", .match = "Tactic `native_decide` evaluated that the proposition" },
+        .{ .file = "CauseKey-broken-clip.lean", .match = "Tactic `decide` proved that the proposition" },
         .{ .file = "CauseKey-broken-order.lean", .match = "Tactic `decide` proved that the proposition" },
         .{ .file = "CauseKey-broken-adjacent.lean", .match = "Tactic `decide` proved that the proposition" },
         .{ .file = "broken/ReadOnlyStaysOut.lean", .match = "Tactic `decide` proved that the proposition" },

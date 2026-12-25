@@ -56,7 +56,7 @@ eb-keep-logs --version
 | =--since DATE=, =--since=DATE=                   | =why=, =history=, =failures= | Bound candidate runs to those at or after =DATE= (=YYYY-MM-DD=, =YYYYMMDD=, or =YYYYMMDD_HHMMSS=); for =why=, applies when picking =--latest=. |
 | =--until DATE=, =--until=DATE=                   | =why=, =history=, =failures= | Bound candidate runs to those at or before =DATE= (=YYYY-MM-DD=, =YYYYMMDD=, or =YYYYMMDD_HHMMSS=); for =why=, applies when picking =--latest=. |
 | =--failed=                                       | =history= | Print only failed builds.                                                                                                                    |
-| =--slowest N=, =--slowest=N=                     | =history= | List at most =N= kept builds of =PACKAGE= that recorded a duration, slowest first. Equal durations keep the older kept build first. =N= is decimal digits, and a value that does not fit is refused. The command only reads. Without it, =history= lists every kept build, oldest run first. |
+| =--slowest N=, =--slowest=N=                     | =history= | List at most =N= kept builds of =PACKAGE= that recorded a duration, slowest first. Equal durations keep the older kept build first. =N= is a decimal integer from 0 through the largest count. The command only reads. Without it, =history= lists every kept build, oldest run first. |
 | =--root ROOT=, =--root=ROOT=                     | =why=, =history=, =failures= | The directory that holds the runs, directories named =YYYYMMDD_HHMMSS=, not symbolic links. Without it, the current directory. |
 | =--causes=                                       | =failures= | Group the failed builds by the EasyBuild step and the error line, and print each group with its count, most frequent first. The command only reads. |
 | =--json=                                         | =why=, =history=, =failures=, =loads=, =runs=, =pending= | Print one line of JSON instead of the report; its keys are under [[file:json-schemas.org][JSON schemas]] and below. |
@@ -724,7 +724,7 @@ otherwise lose, and keep the pipeline's log tree bounded.
       --slowest N, --slowest=N
           List at most N kept builds of PACKAGE that recorded a duration,
           slowest first. Equal durations keep the older kept build first.
-          N is decimal digits, and a value that does not fit is refused.
+          N is a decimal integer from 0 through the largest count.
           This only reads. Default: list every kept build, oldest run
           first.
       --root ROOT, --root=ROOT
