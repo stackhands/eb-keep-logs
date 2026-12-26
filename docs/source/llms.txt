@@ -1,0 +1,12 @@
+# eb-keep-logs
+
+> Keep EasyBuild and Meson logs after a compute node clears its scratch directory. Trace a failed command and control access to its output.
+
+## Documentation
+
+- [Overview](https://stackhands.github.io/eb-keep-logs/)
+- [Tutorials](https://stackhands.github.io/eb-keep-logs/tutorials/index.html)
+- [How-to guides](https://stackhands.github.io/eb-keep-logs/howto/index.html)
+- [Reference](https://stackhands.github.io/eb-keep-logs/reference/index.html)
+- [Design](https://stackhands.github.io/eb-keep-logs/explanation/index.html)
+- [Source](https://github.com/stackhands/eb-keep-logs)

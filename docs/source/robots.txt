@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://stackhands.github.io/eb-keep-logs/sitemap.xml

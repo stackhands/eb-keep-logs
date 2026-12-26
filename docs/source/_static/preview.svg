@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title desc">
+  <title id="title">eb-keep-logs</title>
+  <desc id="desc">Keep EasyBuild and Meson logs after a compute node clears its scratch directory. Trace a failed command and control access to its output.</desc>
+  <rect width="1200" height="630" fill="#092a31"/>
+  <path d="M802 0H1200V630H802Z" fill="#99f6e4"/>
+  <g fill="#f0fdfa" font-family="DejaVu Sans, sans-serif">
+    <text x="60" y="85" font-size="25" letter-spacing="4" font-weight="bold" fill="#99f6e4">STACKHANDS</text>
+    <text x="54" y="278" font-size="78" letter-spacing="-2" font-weight="bold">eb-keep-logs</text>
+    <text x="60" y="385" font-size="41">Keeping logs when</text>
+    <text x="60" y="438" font-size="41">a build fails</text>
+    <path d="M60 512H738" stroke="#40737b" stroke-width="2"/>
+    <text x="60" y="568" font-size="22" font-family="DejaVu Sans, sans-serif" fill="#99f6e4">stackhands.github.io/eb-keep-logs</text>
+  </g>
+  <image x="848" y="162" width="306" height="306" xlink:href="mark.svg"/>
+</svg>
