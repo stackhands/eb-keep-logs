@@ -376,32 +376,49 @@ fn getString(obj: std.json.ObjectMap, key: []const u8) error{BadBundle}![]const 
     };
 }
 
+/// Append `s` to `out`, writing a backslash, `=`, LF, CR and NUL as a
+/// backslash and two hex digits.
+fn appendKeyField(gpa: Allocator, out: *std.ArrayList(u8), s: []const u8) Allocator.Error!void {
+    for (s) |c| switch (c) {
+        '\\', '=', '\n', '\r', 0 => try out.print(gpa, "\\{x:0>2}", .{c}),
+        else => try out.append(gpa, c),
+    };
+}
+
+/// One `NAME=PATH` line per module, sorted by name and then path.
+/// `appendKeyField` escapes the separators inside each field, so two
+/// different module lists give two different keys.
 fn modulesKey(gpa: Allocator, modules: std.json.Value) ![]u8 {
     const arr = switch (modules) {
         .array => |a| a,
         else => return error.BadBundle,
     };
-    var rows: std.ArrayList([]const u8) = .empty;
-    defer rows.deinit(gpa);
+    const Pair = struct { name: []const u8, path: []const u8 };
+    var pairs: std.ArrayList(Pair) = .empty;
+    defer pairs.deinit(gpa);
     for (arr.items) |item| {
         const obj = switch (item) {
             .object => |o| o,
             else => return error.BadBundle,
         };
-        const name = try getString(obj, "name");
-        const path = try getString(obj, "path");
-        rows.append(gpa, try std.fmt.allocPrint(gpa, "{s}\x00{s}", .{ name, path })) catch return error.OutOfMemory;
+        try pairs.append(gpa, .{ .name = try getString(obj, "name"), .path = try getString(obj, "path") });
     }
-    std.mem.sort([]const u8, rows.items, {}, struct {
-        fn lt(_: void, a: []const u8, b: []const u8) bool {
-            return std.mem.lessThan(u8, a, b);
+    std.mem.sort(Pair, pairs.items, {}, struct {
+        fn lt(_: void, a: Pair, b: Pair) bool {
+            return switch (std.mem.order(u8, a.name, b.name)) {
+                .lt => true,
+                .gt => false,
+                .eq => std.mem.lessThan(u8, a.path, b.path),
+            };
         }
     }.lt);
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
-    for (rows.items) |row| {
-        const sep = std.mem.indexOfScalar(u8, row, 0) orelse continue;
-        try out.print(gpa, "{s}={s}\n", .{ row[0..sep], row[sep + 1 ..] });
+    for (pairs.items) |pair| {
+        try appendKeyField(gpa, &out, pair.name);
+        try out.append(gpa, '=');
+        try appendKeyField(gpa, &out, pair.path);
+        try out.append(gpa, '\n');
     }
     return try out.toOwnedSlice(gpa);
 }
@@ -712,4 +729,52 @@ test "a test-bundle record with bad bytes prints every text field as a UTF-8 str
     try std.testing.expectEqualStrings("/in\u{FFFD}", parsed.inputs[0].path);
     try std.testing.expectEqualStrings("/m\u{FFFD}", parsed.modules[0].path);
     try std.testing.expectEqualStrings("g\u{FFFD}", parsed.hardware.gpu);
+}
+
+test "modulesKey keeps two module lists apart when a field holds a separator" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const head = "{\"schema_version\":1,\"kind\":\"test-bundle\",\"test_id\":\"t\",\"suite_revision\":\"r\",\"eessi_target\":\"zen4\",\"stdout\":{\"sha256\":\"9\"},\"stderr\":{\"sha256\":\"2\"},\"input_hash_sha256\":\"3\",\"seed\":{\"sha256\":\"4\"},\"modules\":";
+    const tail = ",\"scheduler\":{\"allocation\":\"n\",\"binding\":\"b\"},\"hardware\":{\"cpu\":\"c\",\"gpu\":\"g\"}}";
+    const one = try parseBundle(a, "one", head ++ "[{\"name\":\"A=B\",\"path\":\"/x\"}]" ++ tail);
+    const two = try parseBundle(a, "two", head ++ "[{\"name\":\"A\",\"path\":\"B=/x\"}]" ++ tail);
+    try std.testing.expect(!std.mem.eql(u8, one.modules_key, two.modules_key));
+    const three = try parseBundle(a, "three", head ++ "[{\"name\":\"A\",\"path\":\"/x\\nB=/y\"}]" ++ tail);
+    const four = try parseBundle(a, "four", head ++ "[{\"name\":\"A\",\"path\":\"/x\"},{\"name\":\"B\",\"path\":\"/y\"}]" ++ tail);
+    try std.testing.expect(!std.mem.eql(u8, three.modules_key, four.modules_key));
+    const plain = try parseBundle(a, "plain", head ++ "[{\"name\":\"B\",\"path\":\"/b\"},{\"name\":\"A\",\"path\":\"/a\"}]" ++ tail);
+    try std.testing.expectEqualStrings("A=/a\nB=/b\n", plain.modules_key);
+}
+
+const fuzz_corpus = @import("fuzz_corpus.zig");
+
+const fuzz_bundle_seeds = [_][]const u8{
+    fuzz_corpus.seed("bundle.json"),
+    fuzz_corpus.seed("json-escapes.json"),
+    fuzz_corpus.seed("empty.bin"),
+};
+
+fn fuzzBundle(_: void, smith: *std.testing.Smith) anyerror!void {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var buf: [4096]u8 = undefined;
+    const raw = buf[0..smith.slice(&buf)];
+    const norm = try normalizeText(a, raw);
+    try std.testing.expectEqualStrings(norm, try normalizeText(a, norm));
+    if (modulePairOk(raw)) {
+        const m = try parseModule(a, raw);
+        try std.testing.expect(m.name.len > 0 and m.path.len > 0);
+    }
+    const bundle = parseBundle(a, "fuzz", raw) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => return,
+    };
+    const lines = std.mem.count(u8, bundle.modules_key, "\n");
+    try std.testing.expect(lines == 0 or std.mem.endsWith(u8, bundle.modules_key, "\n"));
+}
+
+test "fuzz test bundles" {
+    try std.testing.fuzz({}, fuzzBundle, .{ .corpus = &fuzz_bundle_seeds });
 }

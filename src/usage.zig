@@ -673,3 +673,35 @@ test "parseTop takes decimal digits from 1 to 65535" {
         try std.testing.expectEqual(@as(?u16, null), parseTop(raw));
     }
 }
+
+const fuzz_corpus = @import("fuzz_corpus.zig");
+
+const fuzz_usage_seeds = [_][]const u8{
+    fuzz_corpus.seed("utf8-mixed.bin"),
+    fuzz_corpus.entry(&.{"65535"}),
+    fuzz_corpus.seed("date.txt"),
+    fuzz_corpus.seed("empty.bin"),
+};
+
+fn fuzzUsage(_: void, smith: *std.testing.Smith) anyerror!void {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var buf: [1024]u8 = undefined;
+    const raw = buf[0..smith.slice(&buf)];
+    if (parseTop(raw)) |n| {
+        try std.testing.expect(n >= 1);
+        try std.testing.expectEqual(n, try std.fmt.parseInt(u16, raw, 10));
+    }
+    var v = try finiteEpoch(a, raw);
+    defer v.deinit(a);
+    const sample_rows = [_]Row{.{ .package = .{ .module = raw, .name = raw, .version = raw, .hits = 1, .last = raw } }};
+    const body = try formatJson(a, raw, raw, null, .all, &sample_rows);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(body));
+    const top = try formatTopJson(a, raw, raw, null, 1, &sample_rows);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(top));
+}
+
+test "fuzz usage inputs" {
+    try std.testing.fuzz({}, fuzzUsage, .{ .corpus = &fuzz_usage_seeds });
+}

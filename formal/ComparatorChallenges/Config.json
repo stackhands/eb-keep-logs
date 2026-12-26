@@ -1,0 +1,17 @@
+{
+  "challenge_module": "ComparatorChallenges.Config",
+  "solution_module": "FuzzInputs",
+  "theorem_names": [
+    "policy_order_holds",
+    "policy_refuses_nul_comment",
+    "posix_offset_is_std_or_dst",
+    "metrics_render_round_trips"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

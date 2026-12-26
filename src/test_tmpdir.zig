@@ -8,7 +8,8 @@ const fsx = common.fsx;
 const sys = common.sys;
 
 fn scratchRoot(buf: *[sys.path_max]u8) ![]const u8 {
-    const process_env = common.env.Env.fromEnvp(std.testing.environ.block.slice.ptr);
+    // The Zig 0.17 fuzz runner fills the I/O instance and leaves testing.environ unset.
+    const process_env = common.env.Env.fromEnvp(std.testing.io_instance.environ.process_environ.block.slice.ptr);
     const candidates = [_]?[]const u8{
         process_env.get("ZIG_TEST_TMPDIR"),
         process_env.get("TMPDIR"),

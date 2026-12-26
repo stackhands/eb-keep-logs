@@ -3206,3 +3206,29 @@ test "causeLine keeps one failure across time, place and duration" {
     try testing.expectEqualStrings(coloured, (try causeLine(arena, "\x1b[31m== FAILED: Installation ended unsuccessfully: shell command failed in build step (took 3 mins 6 secs)\x1b[0m")).?);
     try testing.expectEqualStrings(coloured, (try causeLine(arena, "\x1b[1;31m== FAILED: Installation ended unsuccessfully: shell command failed in build step (took 48 secs)\x1b[0m")).?);
 }
+
+const fuzz_corpus = @import("fuzz_corpus.zig");
+
+const fuzz_date_seeds = [_][]const u8{
+    fuzz_corpus.seed("date.txt"),
+    fuzz_corpus.entry(&.{"20260102_030405"}),
+    fuzz_corpus.entry(&.{"20240229"}),
+    fuzz_corpus.seed("empty.bin"),
+};
+
+fn fuzzDateBound(_: void, smith: *std.testing.Smith) anyerror!void {
+    var buf: [64]u8 = undefined;
+    const raw = buf[0..smith.slice(&buf)];
+    const since = parseDateBound(raw, false) catch {
+        try std.testing.expect(!isRunName(raw));
+        return;
+    };
+    const until = try parseDateBound(raw, true);
+    try std.testing.expect(isRunName(&since));
+    try std.testing.expect(std.mem.order(u8, &since, &until) != .gt);
+    try std.testing.expectEqualStrings(since[0..8], until[0..8]);
+}
+
+test "fuzz date bounds" {
+    try std.testing.fuzz({}, fuzzDateBound, .{ .corpus = &fuzz_date_seeds });
+}

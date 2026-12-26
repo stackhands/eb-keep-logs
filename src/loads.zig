@@ -258,3 +258,30 @@ test "a load record with a bad byte in its path is replaced, not leaked raw" {
     );
     try std.testing.expect(std.unicode.utf8ValidateSlice(got));
 }
+
+const fuzz_corpus = @import("fuzz_corpus.zig");
+
+const fuzz_loads_seeds = [_][]const u8{
+    fuzz_corpus.seed("loads-record.txt"),
+    fuzz_corpus.seed("loads-syslog.txt"),
+    fuzz_corpus.seed("utf8-mixed.bin"),
+    fuzz_corpus.seed("empty.bin"),
+};
+
+fn fuzzFormatJson(_: void, smith: *std.testing.Smith) anyerror!void {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var buf: [4096]u8 = undefined;
+    const raw = buf[0..smith.slice(&buf)];
+    const rec = parseRecord(std.mem.sliceTo(raw, '\n')) orelse return;
+    const items = try collectLoads(a, raw, rec.module);
+    const body = try formatJson(a, rec.module, items);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(body));
+    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, a, body, .{});
+    try std.testing.expectEqual(items.len, parsed.object.get("loads").?.array.items.len);
+}
+
+test "fuzz loads JSON" {
+    try std.testing.fuzz({}, fuzzFormatJson, .{ .corpus = &fuzz_loads_seeds });
+}

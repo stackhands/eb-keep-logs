@@ -1,0 +1,2 @@
+x /tmp/eb/run-shell-cmd-output/make-ab12/out.txt y
+Shell command FAILED (exit code 1)

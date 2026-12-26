@@ -1,0 +1,18 @@
+{
+  "challenge_module": "ComparatorChallenges.Reports",
+  "solution_module": "FuzzInputs",
+  "theorem_names": [
+    "utf8_rewrite_is_idempotent",
+    "one_line_drops_breaks",
+    "runs_json_drops_controls",
+    "lifecycle_json_drops_controls",
+    "bundle_key_separates_fields"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}
