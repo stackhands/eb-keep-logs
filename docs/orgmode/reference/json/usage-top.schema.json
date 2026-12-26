@@ -12,7 +12,7 @@
     "modules": { "type": "string" },
     "since": { "type": ["string", "null"] },
     "selection": { "type": "string", "const": "top" },
-    "top": { "type": "integer", "minimum": 1 },
+    "top": { "type": "integer", "minimum": 1, "maximum": 65535 },
     "packages": {
       "type": "array",
       "items": { "$ref": "#/$defs/package" }
