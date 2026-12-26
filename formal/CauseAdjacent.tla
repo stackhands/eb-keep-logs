@@ -4,6 +4,7 @@ EXTENDS Naturals, Sequences
 
 CONSTANT DoubleDrop
 CONSTANT DropTrailing
+CONSTANT BadType
 
 Markers == {"text", "took", "report"}
 
@@ -42,7 +43,7 @@ KeyOf(s) ==
 
 Drops ==
     /\ pc = "raw"
-    /\ pc' = "done"
+    /\ pc' = IF BadType THEN "bogus" ELSE "done"
     /\ key' = KeyOf(line)
     /\ UNCHANGED line
 
@@ -72,4 +73,9 @@ TrailingMarkerLeftOff ==
     IF pc # "done" THEN TRUE
     ELSE IF EndsWith(line, "took") \/ EndsWith(line, "report") THEN Len(key) < Len(line)
     ELSE key = line
+
+TypeOK ==
+    /\ pc \in {"raw", "done"}
+    /\ line \in Lines
+    /\ key \in Lines
 ====

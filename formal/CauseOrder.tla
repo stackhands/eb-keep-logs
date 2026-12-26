@@ -4,6 +4,7 @@ EXTENDS Naturals, Sequences
 
 CONSTANT MissingFirst
 CONSTANT StepThenLine
+CONSTANT BadType
 
 VARIABLES pc, first, ranked
 
@@ -45,7 +46,7 @@ Init ==
 
 Order ==
     /\ pc = "group"
-    /\ pc' = "done"
+    /\ pc' = IF BadType THEN "bogus" ELSE "done"
     /\ first' = IF MissingFirst THEN "missing" ELSE "build"
     /\ ranked' = SortGroups
 
@@ -60,4 +61,9 @@ Spec == Init /\ [][Next]_vars
 MissingSortsFirst == pc = "done" => first = "missing" /\ StepOf(Head(ranked)) = 0
 
 EqualCountsOrdered == pc = "done" => ranked = << <<0, 2>>, <<1, 0>>, <<1, 2>>, <<2, 1>> >>
+
+TypeOK ==
+    /\ pc \in {"group", "done"}
+    /\ first \in {"unsorted", "missing", "build"}
+    /\ ranked \in Seq((0..2) \X (0..2))
 ====

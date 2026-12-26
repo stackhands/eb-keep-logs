@@ -57,6 +57,12 @@ The Temporal Logic of Actions check on that config must reject `CountsMatch`.
 That check stops at state 5.
 That state has `pc = "done"`, `grouped = 0` and `seen = 3`.
 The depth of that search is 5.
+`TypeOK` says the phase stays `group` or `done`, both counts stay inside `Builds`, and `written` stays Boolean.
+`formal/FailureCauses-broken-type.cfg` finishes the grouping in a phase outside that set.
+The Temporal Logic of Actions check on that config must reject `TypeOK`.
+That check stops at state 5.
+That state has `pc = "bogus"`.
+The depth of that search is 5.
 
 `formal/CauseKey.lean` covers `visible`, `dropSessionHead`, `dropTook`, `dropReportAt`, `clip`, `causeLine` and `groupCauses` in `src/why.zig`.
 ANSI colour is left off before the session head, the duration and the report site.
@@ -82,6 +88,11 @@ Lean must reject that file.
 `formal/CauseKey-broken-adjacent.lean` applies `dropTook` and `dropReportAt` twice.
 Lean must reject that file.
 `adjacent_marker_stays_in_the_key` in that file is the good theorem, word for word.
+`formal/CauseKey-broken-find.lean` makes `findLast` return the first match and leaves every duration in the line.
+Lean must reject that file.
+`same_failure_is_one_key` and `trailing_took_is_not_the_key` in that file are the good theorems, word for word.
+`find_last_keeps_the_last_match` and `last_duration_is_the_one_counted` in that file are the good theorems, word for word.
+`earlier_took_stays_in_the_key` and `earlier_at_does_not_hide_the_report_site` in that file are the good theorems, word for word.
 `formal/CauseKey.tla` covers `visible`, `dropSessionHead`, `dropTook`, `dropReportAt` and `clip` in `causeLine`.
 `ColourBeforeDrops` says the colour is gone before the drops.
 `InnerTookStays` says a duration followed by more of the line stays.
@@ -91,6 +102,12 @@ Lean must reject that file.
 `ReportSiteLeftOff` says the trailing report site is left off before the clip.
 The Temporal Logic of Actions check on `formal/CauseKey.cfg` has 6 generated states, 5 distinct states, and a depth of 5.
 The fingerprint estimate is `2.7E-19`.
+`TypeOK` says the phase stays raw, head, drops, clip or done, and each flag stays Boolean.
+`formal/CauseKey-broken-type.cfg` leaves the raw line in a phase outside that set.
+The Temporal Logic of Actions check on that config must reject `TypeOK`.
+That check stops at state 2.
+That state has `pc = "bogus"`.
+The depth of that search is 2.
 `formal/CauseKey-broken-colour.cfg` leaves the colour in place.
 The Temporal Logic of Actions check on that config must reject `ColourBeforeDrops`.
 That check stops at state 3.
@@ -129,6 +146,12 @@ Each line in that check is up to three markers, and a marker is text, a duration
 `TrailingMarkerLeftOff` says a trailing duration or report site leaves the cause key, and a line that ends in text stays whole.
 The Temporal Logic of Actions check on `formal/CauseAdjacent.cfg` has 120 generated states, 80 distinct states, and a depth of 2.
 The fingerprint estimate is `1.7E-16`.
+`TypeOK` says the phase stays raw or done, and the line and the cause key stay marker sequences.
+`formal/CauseAdjacent-broken-type.cfg` finishes a line in a phase outside that set.
+The Temporal Logic of Actions check on that config must reject `TypeOK`.
+That check stops at state 2.
+That state has `pc = "bogus"`.
+The depth of that search is 2.
 `formal/CauseAdjacent-broken.cfg` applies `dropTook` and `dropReportAt` twice.
 The Temporal Logic of Actions check on that config must reject `AdjacentMarkerStays`.
 That check stops at state 2.
@@ -150,6 +173,14 @@ The depth of that search is 2.
 `EqualCountsOrdered` says equal counts are ordered by step, then by the error line, and a missing value sorts before text.
 The Temporal Logic of Actions check on `formal/CauseOrder.cfg` has 3 generated states, 2 distinct states, and a depth of 2.
 The fingerprint estimate is `1.1E-19`.
+`TypeOK` says the phase stays group or done.
+The label stays unsorted, missing or build.
+Each rank is a pair from 0 through 2.
+`formal/CauseOrder-broken-type.cfg` finishes the ordering in a phase outside that set.
+The Temporal Logic of Actions check on that config must reject `TypeOK`.
+That check stops at state 2.
+That state has `pc = "bogus"`.
+The depth of that search is 2.
 `formal/CauseOrder-broken.cfg` sorts the missing step after text.
 The Temporal Logic of Actions check on that config must reject `MissingSortsFirst`.
 That check stops at state 2.
@@ -527,7 +558,9 @@ No omitted build is slower than a selected build, for every list of builds.
 Equal durations keep the older build first, for every list of builds.
 `formal/HistorySlowest-broken.lean` ranks the shortest durations first and keeps one build past N.
 Inserting a build into an empty list duplicates that build.
+`order` passes `insert` a tail that already starts with the build.
 Equal durations in that file keep the newer build first.
+Lean must reject `order_desc` and `order_older_first` on that file.
 Lean must reject `selection_holds_at_most_n` and `no_omitted_build_is_slower` on that file.
 Lean must reject `insert_perm` and `order_perm` on that file.
 `formal/HistorySlowest.tla` covers the same two functions.

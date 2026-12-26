@@ -17,7 +17,7 @@ def insert (b : Build) : List Build → List Build
 
 def order : List Build → List Build
   | [] => []
-  | b :: xs => insert b (order xs)
+  | b :: xs => insert b (b :: order xs)
 
 def slowest (n : Nat) (xs : List Build) : List Build :=
   (order xs).take (n + 1)

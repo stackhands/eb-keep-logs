@@ -8,6 +8,7 @@ CONSTANT KeepInnerTook
 CONSTANT DropHead
 CONSTANT DropTrailingTook
 CONSTANT DropReport
+CONSTANT BadType
 
 VARIABLES pc, colour, innerTook, clipped, location, trailingTook, report
 
@@ -24,7 +25,7 @@ Init ==
 
 Visible ==
     /\ pc = "raw"
-    /\ pc' = "head"
+    /\ pc' = IF BadType THEN "bogus" ELSE "head"
     /\ colour' = IF StripColour THEN FALSE ELSE colour
     /\ UNCHANGED <<innerTook, clipped, location, trailingTook, report>>
 
@@ -78,4 +79,13 @@ TrailingDurationLeftOff == pc = "done" => trailingTook = FALSE
 ReportSiteLeftOff ==
     /\ pc \in {"clip", "done"} => report = FALSE
     /\ clipped = TRUE => report = FALSE
+
+TypeOK ==
+    /\ pc \in {"raw", "head", "drops", "clip", "done"}
+    /\ colour \in BOOLEAN
+    /\ innerTook \in BOOLEAN
+    /\ clipped \in BOOLEAN
+    /\ location \in BOOLEAN
+    /\ trailingTook \in BOOLEAN
+    /\ report \in BOOLEAN
 ====

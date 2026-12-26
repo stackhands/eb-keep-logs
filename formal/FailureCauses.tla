@@ -5,6 +5,7 @@ EXTENDS Naturals
 CONSTANT Builds
 CONSTANT WriteDuringGroup
 CONSTANT SkipCount
+CONSTANT BadType
 
 VARIABLES pc, seen, grouped, written
 
@@ -27,7 +28,7 @@ Group ==
 Finish ==
     /\ pc = "group"
     /\ seen = Builds
-    /\ pc' = "done"
+    /\ pc' = IF BadType THEN "bogus" ELSE "done"
     /\ UNCHANGED <<seen, grouped, written>>
 
 Done ==
@@ -41,4 +42,10 @@ Spec == Init /\ [][Next]_vars
 GroupingWritesNothing == written = FALSE
 
 CountsMatch == pc = "done" => grouped = seen
+
+TypeOK ==
+    /\ pc \in {"group", "done"}
+    /\ seen \in 0..Builds
+    /\ grouped \in 0..Builds
+    /\ written \in BOOLEAN
 ====
