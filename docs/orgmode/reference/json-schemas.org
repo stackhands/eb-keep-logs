@@ -16,6 +16,7 @@ The schemas use draft 2020-12; a new =schema_version= may drop or rename a key, 
 | =history= | =docs/orgmode/reference/json/history.schema.json= |
 | =history --slowest= | =docs/orgmode/reference/json/history-slowest.schema.json= |
 | =failures= | =docs/orgmode/reference/json/failures.schema.json= |
+| =failures --causes= | =docs/orgmode/reference/json/failure-causes.schema.json= |
 | =loads=  | =docs/orgmode/reference/json/loads.schema.json= |
 | =runs=   | =docs/orgmode/reference/json/runs.schema.json= |
 | =used=   | =docs/orgmode/reference/json/used.schema.json= |

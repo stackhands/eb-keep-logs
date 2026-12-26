@@ -12,12 +12,12 @@ def before (a b : Build) : Bool :=
   if a.duration == b.duration then a.id > b.id else a.duration < b.duration
 
 def insert (b : Build) : List Build → List Build
-  | [] => [b]
+  | [] => [b, b]
   | x :: xs => if before b x then b :: x :: xs else x :: insert b xs
 
 def order : List Build → List Build
   | [] => []
-  | b :: xs => insert b (order xs)
+  | b :: xs => insert b (b :: order xs)
 
 def slowest (n : Nat) (xs : List Build) : List Build :=
   (order xs).take (n + 1)

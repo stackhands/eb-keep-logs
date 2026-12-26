@@ -15,7 +15,7 @@ eb-keep-logs run --name NAME --log-dir LOGDIR [--tmp-logdir TMP_LOGDIR] [--syslo
 eb-keep-logs rotate ROOT --compress-after DAYS [--delete-after DAYS] [--dry-run] [--lock-timeout SECONDS] [--syslog TARGET] [--metrics-file PATH]
 eb-keep-logs why [RUN | --latest] [--target TARGET] [--package PACKAGE] [--since DATE] [--until DATE] [--root ROOT] [--json]
 eb-keep-logs history PACKAGE [--target TARGET] [--since DATE] [--until DATE] [--failed] [--slowest N] [--root ROOT] [--json]
-eb-keep-logs failures [--package PACKAGE] [--target TARGET] [--since DATE] [--until DATE] [--root ROOT] [--json]
+eb-keep-logs failures [--package PACKAGE] [--target TARGET] [--since DATE] [--until DATE] [--root ROOT] [--causes] [--json]
 eb-keep-logs loads --module NAME [--json] FILE
 eb-keep-logs runs --exec PATH [--json] FILE
 eb-keep-logs used --prefix PREFIX [--json] [--require-none] FILE...
@@ -56,8 +56,9 @@ eb-keep-logs --version
 | =--since DATE=, =--since=DATE=                   | =why=, =history=, =failures= | Bound candidate runs to those at or after =DATE= (=YYYY-MM-DD=, =YYYYMMDD=, or =YYYYMMDD_HHMMSS=); for =why=, applies when picking =--latest=. |
 | =--until DATE=, =--until=DATE=                   | =why=, =history=, =failures= | Bound candidate runs to those at or before =DATE= (=YYYY-MM-DD=, =YYYYMMDD=, or =YYYYMMDD_HHMMSS=); for =why=, applies when picking =--latest=. |
 | =--failed=                                       | =history= | Print only failed builds.                                                                                                                    |
-| =--slowest N=, =--slowest=N=                     | =history= | List at most =N= kept builds of =PACKAGE= that recorded a duration, slowest first. Equal durations keep the older kept build first. =N= is decimal digits, and a value that does not fit is refused. The command only reads. Without it, =history= lists every kept build, oldest run first. |
+| =--slowest N=, =--slowest=N=                     | =history= | List at most =N= kept builds of =PACKAGE= that recorded a duration, slowest first. Equal durations keep the older kept build first. =N= is a decimal integer from 0 through the largest count. The command only reads. Without it, =history= lists every kept build, oldest run first. |
 | =--root ROOT=, =--root=ROOT=                     | =why=, =history=, =failures= | The directory that holds the runs, directories named =YYYYMMDD_HHMMSS=, not symbolic links. Without it, the current directory. |
+| =--causes=                                       | =failures= | Group the failed builds by the EasyBuild step and the error line, and print each group with its count, most frequent first. The command only reads. |
 | =--json=                                         | =why=, =history=, =failures=, =loads=, =runs=, =pending= | Print one line of JSON instead of the report; its keys are under [[file:json-schemas.org][JSON schemas]] and below. |
 | =--software DIR=, =--software=DIR=               | =usage=  | Required. Read installed software from the direct =Name/Version= directories below =DIR=.                                                   |
 | =--modules DIR=, =--modules=DIR=                 | =usage=  | Required. Count an Lmod record only when its module-file path is =DIR= or below it.                                                          |
@@ -420,6 +421,17 @@ RUN              TARGET          STEP         DURATION  NAME
 
 With no matching failure, it prints =ROOT: 0 failed builds in 0 runs=.
 With =--json=, =failures= prints one line of JSON with =schema_version= 1, =kind= ="failures"=, =root=, =package=, =target=, =since=, =until=, =counts= (={"runs": N, "failed": N}=), and =failures= (each item with =run=, =target=, =name=, =package=, =easyconfig=, =step=, =message=, =duration_s=, and =log=).
+With =--causes=, =failures= groups those builds by the EasyBuild step and the error line.
+Each group is printed with its count, the most frequent cause first.
+Equal counts are ordered by step, then by the error line, and a missing value sorts before text.
+Builds that share a step and an error line are one cause.
+A missing step or a missing error line is a cause of its own, printed as =-=.
+The cause key leaves off ANSI colour, a session-log time and logger location, a trailing EasyBuild = (took DURATION)=, and a trailing = (at FILE in FUNCTION)= that only names where EasyBuild reported the error.
+A = (took DURATION)= that is followed by more of the failure stays.
+What remains of the full error line is clipped as =why= clips a line.
+The grouping reads the runs in one pass and writes nothing.
+With =--causes --json=, the document has =schema_version= 1, =kind= ="failure-causes"=, =root=, =package=, =target=, =since=, =until=, =counts= (={"failed": N, "causes": N}=), and =causes= (each item with =count=, =step=, and =error=).
+The sum of the group counts is the failed-build count.
 
 ** loads
 
@@ -727,7 +739,7 @@ otherwise lose, and keep the pipeline's log tree bounded.
       --slowest N, --slowest=N
           List at most N kept builds of PACKAGE that recorded a duration,
           slowest first. Equal durations keep the older kept build first.
-          N is decimal digits, and a value that does not fit is refused.
+          N is a decimal integer from 0 through the largest count.
           This only reads. Default: list every kept build, oldest run
           first.
       --root ROOT, --root=ROOT
@@ -737,10 +749,13 @@ otherwise lose, and keep the pipeline's log tree bounded.
           Print one line of JSON instead, with schema_version 1.
           With --slowest, that document is the slowest listing.
   eb-keep-logs failures [--package PACKAGE] [--target TARGET]
-                        [--since DATE] [--until DATE] [--root ROOT] [--json]
+                        [--since DATE] [--until DATE] [--root ROOT]
+                        [--causes] [--json]
       List failed builds across runs under --root, oldest run first.
       Each row gives the run, target, failed step, duration and build
-      name. Zig build only. Options come in any order.
+      name. --causes groups those builds by the EasyBuild step and the
+      error line, most frequent first. Zig build only. Options come in
+      any order.
       --package PACKAGE, --package=PACKAGE
           Only failed builds matching PACKAGE (an easyconfig name
           without .eb, a prefix up to a dash, or NAME/VERSION). Default:
@@ -757,8 +772,13 @@ otherwise lose, and keep the pipeline's log tree bounded.
       --root ROOT, --root=ROOT
           The directory that holds the runs. Default: the current
           directory.
+      --causes
+          Group the failed builds by the EasyBuild step and the error
+          line, and print each group with its count, most frequent
+          first. This only reads. Default: list each failed build.
       --json
           Print one line of JSON instead, with schema_version 1.
+          With --causes, that document is the grouping.
   eb-keep-logs loads --module NAME [--json] FILE
       Print who loaded NAME, from Lmod's ModuleUsageTracking lines in FILE.
       Each record is user=USER module=NAME path=PATH host=HOST time=TIME,

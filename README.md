@@ -128,6 +128,9 @@ Equal durations keep the older kept build first.
 `--target`, `--since`, `--until` and `--failed` choose the builds that ranking sees.
 A count larger than that set lists every build in it that recorded a duration.
 `failures` lists failed builds across runs with their failed EasyBuild step and duration, filtered by `--package`, `--target`, `--since` and `--until`; `why` accepts `--package`, `--since` and `--until` as well.
+`failures --causes` groups those builds by the EasyBuild step and the error line, most frequent first, and only reads.
+The cause key leaves off ANSI colour, a session-log time and logger location, a trailing duration, and where EasyBuild reported the error.
+A duration that is followed by more of the failure stays, and the key is what remains of the full error line, clipped as `why` clips a line.
 `--json` prints any of these as one line of JSON with `schema_version` 1, for a pipeline's run summary.
 All three are in the Zig build only.
 
