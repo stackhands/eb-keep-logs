@@ -24,3 +24,9 @@ __pycache__/
 
 # Static manual badges
 !docs/source/_static/badges/*-badge.svg
+
+# Local Temporal Logic of Actions checker scratch.
+formal/*_TTrace_*
+
+# Lake build output of the Comparator challenges.
+/formal/.lake/

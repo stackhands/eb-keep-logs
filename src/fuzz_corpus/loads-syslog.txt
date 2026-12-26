@@ -1,0 +1,2 @@
+Jan  1 00:00:00 login01 Lmod: host=login01 time=1735689600.5 user=bob module=Foo/1.0 path=/opt/modules/Foo/1.0
+user= module=x path=y host=z time=1

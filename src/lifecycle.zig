@@ -75,8 +75,9 @@ fn parseFiniteNonNeg(text: []const u8) ?f64 {
     return v;
 }
 
-/// Match `text` against `pattern` where `*` matches any byte sequence and `?`
-/// matches any single byte.
+/// Match `text` against `pattern`.
+/// `*` matches any byte sequence, including one that contains `*`.
+/// `?` matches any single byte.
 pub fn globMatch(pattern: []const u8, text: []const u8) bool {
     var pi: usize = 0;
     var ti: usize = 0;
@@ -84,7 +85,7 @@ pub fn globMatch(pattern: []const u8, text: []const u8) bool {
     var star_ti: usize = 0;
 
     while (ti < text.len) {
-        if (pi < pattern.len and (pattern[pi] == '?' or pattern[pi] == text[ti])) {
+        if (pi < pattern.len and pattern[pi] != '*' and (pattern[pi] == '?' or pattern[pi] == text[ti])) {
             pi += 1;
             ti += 1;
         } else if (pi < pattern.len and pattern[pi] == '*') {
@@ -145,7 +146,9 @@ const TomlParser = struct {
     fn skipLineTail(self: *TomlParser) PolicyError!void {
         self.skipHorizontalWs();
         if (self.pos < self.src.len and self.src[self.pos] == '#') {
-            while (self.pos < self.src.len and self.src[self.pos] != '\n') : (self.pos += 1) {}
+            while (self.pos < self.src.len and self.src[self.pos] != '\n') : (self.pos += 1) {
+                if (self.src[self.pos] == 0) return self.fail("NUL byte in policy", .{});
+            }
         }
         if (self.pos < self.src.len) {
             if (self.src[self.pos] == '\r') self.pos += 1;
@@ -1026,6 +1029,14 @@ const JsonReport = struct {
     modulerc_lua: []const u8,
 };
 
+/// `s` through `utf8_text.utf8`, or null when `s` is null.
+fn optUtf8(arena: Allocator, s: ?[]const u8) Allocator.Error!?[]const u8 {
+    return if (s) |v| try utf8_text.utf8(arena, v) else null;
+}
+
+/// The lifecycle report as one line of JSON. Every text field goes through
+/// `utf8_text.utf8`, so a DEL, a C1 control, a line separator or a bidi
+/// override is U+FFFD and every field stays a JSON string.
 fn formatJson(
     gpa: Allocator,
     arena: Allocator,
@@ -1042,34 +1053,36 @@ fn formatJson(
 ) ![]u8 {
     var json_entries: std.ArrayList(JsonEntry) = .empty;
     for (entries) |ent| {
+        const dependents = try arena.alloc([]const u8, ent.dependents.len);
+        for (ent.dependents, dependents) |dep, *out| out.* = try utf8_text.utf8(arena, dep);
         try json_entries.append(arena, .{
-            .name = ent.name,
-            .version = ent.version,
-            .module = ent.module,
-            .easyconfig = ent.easyconfig,
+            .name = try utf8_text.utf8(arena, ent.name),
+            .version = try utf8_text.utf8(arena, ent.version),
+            .module = try utf8_text.utf8(arena, ent.module),
+            .easyconfig = try utf8_text.utf8(arena, ent.easyconfig),
             .action = ent.action.name(),
             .hits = ent.hits,
-            .last = ent.last,
+            .last = try optUtf8(arena, ent.last),
             .idle_days = ent.idle_days,
-            .forbid_after = ent.forbid_after,
-            .dependents = ent.dependents,
-            .blocked_reason = ent.blocked_reason,
-            .reason = ent.reason,
+            .forbid_after = try optUtf8(arena, ent.forbid_after),
+            .dependents = dependents,
+            .blocked_reason = try optUtf8(arena, ent.blocked_reason),
+            .reason = try utf8_text.utf8(arena, ent.reason),
         });
     }
     const report: JsonReport = .{
-        .software = usage_in.software,
-        .modules = usage_in.modules,
+        .software = try utf8_text.utf8(arena, usage_in.software),
+        .modules = try utf8_text.utf8(arena, usage_in.modules),
         .policy = try utf8_text.utf8(arena, policy_path),
-        .now = now_text,
-        .since = usage_in.since_text,
+        .now = try utf8_text.utf8(arena, now_text),
+        .since = try optUtf8(arena, usage_in.since_text),
         .observed_days = observed_days,
         .min_observation_days = policy.min_observation_days,
         .observation_satisfied = observation_satisfied,
         .dependents_checked = dependents_checked,
         .counts = counts,
         .entries = json_entries.items,
-        .modulerc_lua = modulerc_lua,
+        .modulerc_lua = try utf8_text.utf8(arena, modulerc_lua),
     };
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
@@ -1465,4 +1478,173 @@ test "parseFiniteNonNeg rejects overflow-inducing epochs and non-finite inputs" 
     try std.testing.expect(parseFiniteNonNeg("inf") == null);
     try std.testing.expect(parseFiniteNonNeg("nan") == null);
     try std.testing.expect(parseFiniteNonNeg("-1") == null);
+}
+
+test "parsePolicy refuses a NUL in a comment after a value" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var err_msg: []const u8 = "";
+    const text = "min_observation_days = 1 # \x00\nwarn_after_days = 1\nforbid_after_days = 2\nremove_after_days = 3\n";
+    try std.testing.expectError(error.BadPolicy, parsePolicy(a, text, &err_msg));
+    try std.testing.expectEqualStrings("NUL byte in policy", err_msg);
+    const section = "[policy] # \x00\nmin_observation_days = 1\nwarn_after_days = 1\nforbid_after_days = 2\nremove_after_days = 3\n";
+    try std.testing.expectError(error.BadPolicy, parsePolicy(a, section, &err_msg));
+    const clean = "min_observation_days = 1 # ok\nwarn_after_days = 1\nforbid_after_days = 2\nremove_after_days = 3\n";
+    _ = try parsePolicy(a, clean, &err_msg);
+}
+
+test "globMatch lets a star match a text that starts with a star" {
+    try std.testing.expect(globMatch("*", "*"));
+    try std.testing.expect(globMatch("*", "*x"));
+    try std.testing.expect(globMatch("a*", "a*b"));
+    try std.testing.expect(globMatch("*b", "*b"));
+    try std.testing.expect(globMatch("*a", "*a"));
+    try std.testing.expect(!globMatch("a", "*"));
+    try std.testing.expect(!globMatch("a*", "b*"));
+    try std.testing.expect(globMatch("*", "**"));
+    try std.testing.expect(globMatch("a*b", "a*xb"));
+    try std.testing.expect(globMatch("*?", "*"));
+    try std.testing.expect(!globMatch("?", "ab"));
+    try std.testing.expect(globMatch("*", "*\\1"));
+    try std.testing.expect(globMatch("GCCcore/*", "GCCcore/*-keep"));
+    try std.testing.expect(globMatch("*", ""));
+    try std.testing.expect(globMatch("a*c", "ac"));
+    try std.testing.expect(!globMatch("a*c", "ab"));
+    try std.testing.expect(globMatch("?", "*"));
+}
+
+test "formatJson replaces a DEL and a bidi override in lifecycle fields" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const usage_in: UsageInput = .{ .software = "/s\x7f", .modules = "/m\u{202E}", .since_text = null, .since_epoch = null, .packages = &.{} };
+    var err_msg: []const u8 = "";
+    const pol = try parsePolicy(a, "min_observation_days = 1\nwarn_after_days = 1\nforbid_after_days = 2\nremove_after_days = 3\n", &err_msg);
+    const entries = [_]Entry{.{
+        .name = "hello\x7f",
+        .version = "1",
+        .module = "hello/1\u{202E}",
+        .easyconfig = "/r/hello-1.eb",
+        .action = .keep,
+        .hits = 0,
+        .last = null,
+        .idle_days = null,
+        .dependents = &.{"dep\x7f"},
+        .reason = "kept\u{85}",
+    }};
+    const body = try formatJson(a, a, usage_in, "p.toml", "0", null, pol, true, true, .{}, &entries, "-- x\u{202E}\n");
+    try std.testing.expect(std.mem.indexOf(u8, body, "\x7f") == null);
+    try std.testing.expect(std.mem.indexOf(u8, body, "\u{202E}") == null);
+    try std.testing.expect(std.mem.indexOf(u8, body, "\u{85}") == null);
+    try std.testing.expect(std.mem.indexOf(u8, body, "\"software\":\"/s\u{FFFD}\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, body, "\"module\":\"hello/1\u{FFFD}\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, body, "\"dependents\":[\"dep\u{FFFD}\"]") != null);
+}
+
+const fuzz_corpus = @import("fuzz_corpus.zig");
+const fuzz_scratch = @import("fuzz_scratch.zig");
+
+const fuzz_lifecycle_seeds = [_][]const u8{
+    fuzz_corpus.seed("usage.json"),
+    fuzz_corpus.seed("rebuild-set.json"),
+    fuzz_corpus.seed("json-escapes.json"),
+    fuzz_corpus.seed("empty.bin"),
+};
+
+const fuzz_lifecycle_format_seeds = [_][]const u8{
+    fuzz_corpus.entry(&.{""}),
+    fuzz_corpus.entry(&.{"hello/1"}),
+    fuzz_corpus.entry(&.{"/s\x7f/m\u{202E}kept\u{85}\u{2028}\u{2029}"}),
+};
+
+fn fuzzLifecycleFormat(_: void, smith: *std.testing.Smith) anyerror!void {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var buf: [1024]u8 = undefined;
+    const raw = buf[0..smith.slice(&buf)];
+    var err_msg: []const u8 = "";
+    const pol = try parsePolicy(
+        a,
+        "min_observation_days = 1\nwarn_after_days = 1\nforbid_after_days = 2\nremove_after_days = 3\n",
+        &err_msg,
+    );
+    const usage_in: UsageInput = .{
+        .software = raw,
+        .modules = raw,
+        .since_text = raw,
+        .since_epoch = null,
+        .packages = &.{},
+    };
+    const deps = [_][]const u8{raw};
+    const entries = [_]Entry{.{
+        .name = raw,
+        .version = raw,
+        .module = raw,
+        .easyconfig = raw,
+        .action = .keep,
+        .hits = raw.len,
+        .last = raw,
+        .idle_days = null,
+        .forbid_after = raw,
+        .dependents = &deps,
+        .blocked_reason = raw,
+        .reason = raw,
+    }};
+    const observed: ?u64 = if (raw.len == 0) null else raw.len;
+    const body = try formatJson(a, a, usage_in, raw, raw, observed, pol, raw.len > 0, true, .{ .keep = 1 }, &entries, raw);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(body));
+    try std.testing.expectEqualStrings(body, try utf8_text.utf8(a, body));
+    try std.testing.expect(std.mem.indexOf(u8, body, "\x7f") == null);
+    try std.testing.expect(std.mem.indexOf(u8, body, "\u{85}") == null);
+    try std.testing.expect(std.mem.indexOf(u8, body, "\u{2028}") == null);
+    try std.testing.expect(std.mem.indexOf(u8, body, "\u{2029}") == null);
+    try std.testing.expect(std.mem.indexOf(u8, body, "\u{202E}") == null);
+    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, a, body, .{});
+    const root = parsed.object;
+    for ([_][]const u8{ "kind", "software", "modules", "policy", "now", "since", "modulerc_lua" }) |key| {
+        const v = root.get(key).?;
+        try std.testing.expect(v == .string);
+        try std.testing.expectEqualStrings(v.string, try utf8_text.utf8(a, v.string));
+    }
+    const row = root.get("entries").?.array.items[0].object;
+    for ([_][]const u8{ "name", "version", "module", "easyconfig", "action", "last", "forbid_after", "blocked_reason", "reason" }) |key| {
+        const v = row.get(key).?;
+        try std.testing.expect(v == .string);
+        try std.testing.expectEqualStrings(v.string, try utf8_text.utf8(a, v.string));
+    }
+    const dep = row.get("dependents").?.array.items[0];
+    try std.testing.expect(dep == .string);
+    try std.testing.expectEqualStrings(dep.string, try utf8_text.utf8(a, dep.string));
+}
+
+test "fuzz lifecycle JSON report" {
+    try std.testing.fuzz({}, fuzzLifecycleFormat, .{ .corpus = &fuzz_lifecycle_format_seeds });
+}
+
+const LifecycleChild = struct { usage: bool, text: []const u8 };
+
+fn lifecycleChild(c: LifecycleChild) void {
+    var arena_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    const a = arena_state.allocator();
+    if (c.usage) {
+        const got = parseUsageJson(a, "usage.json", c.text);
+        if (got.packages.len > c.text.len) std.os.linux.exit_group(3);
+    } else {
+        _ = parseRebuildSetJson(a, "rebuild-set.json", c.text);
+    }
+}
+
+fn fuzzLifecycleJson(_: void, smith: *std.testing.Smith) anyerror!void {
+    var buf: [4096]u8 = undefined;
+    const raw = buf[0..smith.slice(&buf)];
+    for ([_]bool{ true, false }) |usage| {
+        const status = try fuzz_scratch.inChild(LifecycleChild, .{ .usage = usage, .text = raw }, lifecycleChild);
+        try std.testing.expect(status == 0 or status == 2);
+    }
+}
+
+test "fuzz lifecycle usage and rebuild-set JSON" {
+    try std.testing.fuzz({}, fuzzLifecycleJson, .{ .corpus = &fuzz_lifecycle_seeds });
 }

@@ -1,0 +1,3 @@
+meson test -C /b
+Ok:                1   
+Fail:              0   

@@ -1,0 +1,7 @@
+[policy]
+min_observation_days = 90
+warn_after_days = 60
+forbid_after_days = 180
+remove_after_days = 365
+keep = ["GCCcore/*", 'OpenMPI/5.0*']
+warn_message = "Module {module} after {after}."

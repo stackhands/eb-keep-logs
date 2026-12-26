@@ -1,0 +1,4 @@
+# HELP eb_keep_logs_logs_kept_total Log files kept.
+eb_keep_logs_logs_kept_total{host="n1"} 3
+eb_keep_logs_bytes_kept_total	4096 1735689600
+eb_keep_logs_last_prune_timestamp_seconds 1735689600

@@ -537,3 +537,31 @@ test "a missing module wrapped after a bare star is listed" {
     const bounded_got = try formatPending(gpa, bounded);
     try std.testing.expectEqualStrings("missing " ++ token ++ "\n", bounded_got);
 }
+
+const fuzz_corpus = @import("fuzz_corpus.zig");
+
+const fuzz_pending_seeds = [_][]const u8{
+    fuzz_corpus.seed("pending-dryrun.txt"),
+    fuzz_corpus.seed("utf8-mixed.bin"),
+    fuzz_corpus.seed("empty.bin"),
+};
+
+fn fuzzPendingJson(_: void, smith: *std.testing.Smith) anyerror!void {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var buf: [4096]u8 = undefined;
+    const raw = buf[0..smith.slice(&buf)];
+    const items = collectPendingJsonEntries(a, raw) catch |err| switch (err) {
+        error.NotAReport => return,
+        error.OutOfMemory => return err,
+    };
+    const body = try formatJson(a, items);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(body));
+    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, a, body, .{});
+    try std.testing.expectEqual(items.len, parsed.object.get("entries").?.array.items.len);
+}
+
+test "fuzz pending JSON" {
+    try std.testing.fuzz({}, fuzzPendingJson, .{ .corpus = &fuzz_pending_seeds });
+}

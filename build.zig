@@ -1,7 +1,31 @@
 //! Build the eb-keep-logs binary and define the steps that test it.
 const std = @import("std");
 
-/// Build and install eb-keep-logs, and define the test, docs and formal steps.
+// FuzzInputs imports ComparatorChallenges.Model.
+// lake lean builds that import. Plain lean does not search the package.
+fn addLakeLean(b: *std.Build, step: *std.Build.Step, pin: *std.Build.Step, file: []const u8) void {
+    const run = b.addSystemCommand(&.{ "lake", "lean", file });
+    run.setCwd(b.path("formal"));
+    run.has_side_effects = true;
+    run.step.dependOn(pin);
+    run.expectExitCode(0);
+    step.dependOn(&run.step);
+}
+
+fn fuzzModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, options_mod: *std.Build.Module) *std.Build.Module {
+    const common = b.dependency("zig_common", .{ .target = target, .optimize = optimize });
+    return b.createModule(.{
+        .root_source_file = b.path("src/fuzz_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "zig_common", .module = common.module("zig_common") },
+            .{ .name = "build_options", .module = options_mod },
+        },
+    });
+}
+
+/// Build and install eb-keep-logs, and define the test, docs, fuzz, comparator and formal steps.
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{ .default_target = .{ .abi = .musl, .cpu_model = .baseline } });
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseSafe });
@@ -213,6 +237,26 @@ pub fn build(b: *std.Build) void {
         .{ .file = "UsageTop-broken-hits.lean", .match = "Tactic `decide` proved that the proposition" },
         .{ .file = "UsageTop-broken-order.lean", .match = "Tactic `decide` proved that the proposition" },
         .{ .file = "UsageTop-broken-drop.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "FuzzInputs-broken-safe.lean", .match = null },
+        .{ .file = "FuzzInputs-broken-bound.lean", .match = null },
+        .{ .file = "FuzzInputs-broken-corpus.lean", .match = null },
+        .{ .file = "FuzzInputs-broken-gate.lean", .match = null },
+        .{ .file = "FuzzInputs-broken-link.lean", .match = null },
+        .{ .file = "FuzzInputs-broken-record.lean", .match = null },
+        .{ .file = "FuzzInputs-broken-empty.lean", .match = null },
+        .{ .file = "FuzzInputs-broken-scalar.lean", .match = null },
+        .{ .file = "FuzzInputs-broken-prefix.lean", .match = null },
+        .{ .file = "FuzzInputs-broken-policy.lean", .match = null },
+        .{ .file = "FuzzInputs-broken-nul.lean", .match = null },
+        .{ .file = "FuzzInputs-broken-posix.lean", .match = null },
+        .{ .file = "FuzzInputs-broken-utf8.lean", .match = null },
+        .{ .file = "FuzzInputs-broken-line.lean", .match = null },
+        .{ .file = "FuzzInputs-broken-runs.lean", .match = null },
+        .{ .file = "FuzzInputs-broken-lifecycle.lean", .match = null },
+        .{ .file = "FuzzInputs-broken-bundle.lean", .match = null },
+        .{ .file = "FuzzInputs-broken-metrics.lean", .match = null },
+        .{ .file = "FuzzInputs-broken-gzip.lean", .match = null },
+        .{ .file = "FuzzInputs-broken-date.lean", .match = null },
     };
     for (lean_broken) |item| {
         const run = b.addSystemCommand(&.{ "lean", item.file });
@@ -313,6 +357,17 @@ pub fn build(b: *std.Build) void {
         .{ .model = "formal/UsageTop.tla", .cfg = "formal/UsageTop-broken-order.cfg", .meta = ".zig-cache/tlc-usage-top-broken-order", .code = 12, .expect = &.{ "Error: Invariant NoOmittedHasMore is violated.", "State 2: <Rank", "taken = 1", "The depth of the complete state graph search is 2." } },
         .{ .model = "formal/UsageTop.tla", .cfg = "formal/UsageTop-broken-tie.cfg", .meta = ".zig-cache/tlc-usage-top-broken-tie", .code = 12, .expect = &.{ "Error: Invariant NameOrderKept is violated.", "State 3: <Rank", "taken = 2", "The depth of the complete state graph search is 3." } },
         .{ .model = "formal/UsageTop.tla", .cfg = "formal/UsageTop-broken-phase.cfg", .meta = ".zig-cache/tlc-usage-top-broken-phase", .code = 12, .expect = &.{ "Error: Invariant TypeOK is violated.", "State 2: <Rank", "pc = \"bogus\"", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/FuzzInputs.tla", .cfg = "formal/FuzzInputs.cfg", .meta = ".zig-cache/tlc-fuzz-inputs", .code = 0, .expect = &.{ "Model checking completed. No error has been found.", "6 states generated, 5 distinct states found", "The depth of the complete state graph search is 5." } },
+        .{ .model = "formal/FuzzInputs.tla", .cfg = "formal/FuzzInputs-broken-type.cfg", .meta = ".zig-cache/tlc-fuzz-inputs-type", .code = 12, .expect = &.{"Error: Invariant TypeOK is violated by the initial state:"} },
+        .{ .model = "formal/FuzzInputs.tla", .cfg = "formal/FuzzInputs-broken-safe.cfg", .meta = ".zig-cache/tlc-fuzz-inputs-safe", .code = 12, .expect = &.{"Error: Invariant FuzzUsesSafe is violated by the initial state:"} },
+        .{ .model = "formal/FuzzInputs.tla", .cfg = "formal/FuzzInputs-broken-bound.cfg", .meta = ".zig-cache/tlc-fuzz-inputs-bound", .code = 12, .expect = &.{"Error: Invariant FuzzBounded is violated by the initial state:"} },
+        .{ .model = "formal/FuzzInputs.tla", .cfg = "formal/FuzzInputs-broken-corpus.cfg", .meta = ".zig-cache/tlc-fuzz-inputs-corpus", .code = 12, .expect = &.{ "Error: Invariant CorpusReplayed is violated.", "The depth of the complete state graph search is 5." } },
+        .{ .model = "formal/FuzzInputs.tla", .cfg = "formal/FuzzInputs-broken-gate.cfg", .meta = ".zig-cache/tlc-fuzz-inputs-gate", .code = 12, .expect = &.{ "Error: Invariant GateStaysInside is violated.", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/FuzzInputs.tla", .cfg = "formal/FuzzInputs-broken-link.cfg", .meta = ".zig-cache/tlc-fuzz-inputs-link", .code = 12, .expect = &.{ "Error: Invariant GateStaysInside is violated.", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/FuzzInputs.tla", .cfg = "formal/FuzzInputs-broken-empty.cfg", .meta = ".zig-cache/tlc-fuzz-inputs-empty", .code = 12, .expect = &.{ "Error: Invariant EmptyFirstRefused is violated.", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/FuzzInputs.tla", .cfg = "formal/FuzzInputs-broken-nul.cfg", .meta = ".zig-cache/tlc-fuzz-inputs-nul", .code = 12, .expect = &.{ "Error: Invariant NulTailRefused is violated.", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/FuzzInputs.tla", .cfg = "formal/FuzzInputs-broken-runs.cfg", .meta = ".zig-cache/tlc-fuzz-inputs-runs", .code = 12, .expect = &.{ "Error: Invariant RunsJsonClean is violated.", "The depth of the complete state graph search is 4." } },
+        .{ .model = "formal/FuzzInputs.tla", .cfg = "formal/FuzzInputs-broken-bundle.cfg", .meta = ".zig-cache/tlc-fuzz-inputs-bundle", .code = 12, .expect = &.{ "Error: Invariant BundleKeyOneEq is violated.", "The depth of the complete state graph search is 4." } },
     };
     for (tla_runs) |item| {
         const run = b.addSystemCommand(&.{
@@ -338,7 +393,68 @@ pub fn build(b: *std.Build) void {
         formal.dependOn(&run.step);
     }
 
+    for ([_][]const u8{ "FuzzInputs.lean", "ComparatorChallenges/Model.lean", "ComparatorChallenges/FuzzStep.lean", "ComparatorChallenges/Scratch.lean", "ComparatorChallenges/Records.lean", "ComparatorChallenges/Config.lean", "ComparatorChallenges/Reports.lean", "ComparatorChallenges/Logs.lean" }) |file| {
+        addLakeLean(b, formal, &lean_pin.step, file);
+    }
+
+    const comparator_mode = b.option([]const u8, "comparator-mode", "auto, comparator or fallback") orelse "auto";
+    if (!std.mem.eql(u8, comparator_mode, "auto") and !std.mem.eql(u8, comparator_mode, "comparator") and !std.mem.eql(u8, comparator_mode, "fallback")) {
+        std.debug.print("-Dcomparator-mode must be auto, comparator or fallback, found {s}\n", .{comparator_mode});
+        std.process.exit(1);
+    }
+    const comparator_mod = b.createModule(.{
+        .root_source_file = b.path("formal/comparator_check.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+    });
+    const comparator_exe = b.addExecutable(.{ .name = "comparator-check", .root_module = comparator_mod });
+    const comparator_run = b.addRunArtifact(comparator_exe);
+    comparator_run.addArg(comparator_mode);
+    comparator_run.setCwd(b.path("formal"));
+    comparator_run.has_side_effects = true;
+    comparator_run.expectExitCode(0);
+    comparator_run.step.dependOn(&lean_pin.step);
+    const comparator_unit = b.addRunArtifact(b.addTest(.{ .root_module = comparator_mod }));
+    const comparator = b.step("comparator", "Check the Lean 4 solutions against formal/ComparatorChallenges/");
+    comparator.dependOn(&comparator_unit.step);
+    comparator.dependOn(&comparator_run.step);
+    formal.dependOn(comparator);
+
+    const fuzz_replay = b.addTest(.{ .root_module = fuzzModule(b, target, optimize, options.createModule()) });
+
+    // Debug mode in Zig 0.17.1 can stop the fuzzer with "pcs_len was zero",
+    // so the fuzz tests are compiled in safe optimization.
+    const fuzz_tests = b.addTest(.{ .root_module = fuzzModule(b, target, .ReleaseSafe, options.createModule()) });
+    const run_fuzz_tests = b.addRunArtifact(fuzz_tests);
+    b.step("fuzz-tests", "Run the fuzz tests in safe optimization, fuzzing under --fuzz").dependOn(&run_fuzz_tests.step);
+
+    const fuzz_limit = b.option(u32, "fuzz-limit", "Iterations of zig build fuzz, from 1 to 1000000") orelse 1000;
+    if (fuzz_limit == 0 or fuzz_limit > 1_000_000) {
+        std.debug.print("-Dfuzz-limit must be from 1 to 1000000, found {d}\n", .{fuzz_limit});
+        std.process.exit(1);
+    }
+    // Zig 0.17.1 hides -Doptimize when preferred_optimize_mode is set.
+    // --release=safe selects that preferred mode, which is safe.
+    const fuzz_run = b.addSystemCommand(&.{
+        b.graph.zig_exe,
+        "build",
+        "fuzz-tests",
+        "--release=safe",
+        b.fmt("--fuzz={d}", .{fuzz_limit}),
+        "--summary",
+        "all",
+    });
+    if (!target.query.isNative()) {
+        const triple = target.result.zigTriple(b.allocator) catch @panic("out of memory");
+        fuzz_run.addArg(b.fmt("-Dtarget={s}", .{triple}));
+    }
+    fuzz_run.setCwd(b.path("."));
+    fuzz_run.has_side_effects = true;
+    fuzz_run.expectExitCode(0);
+    b.step("fuzz", "Fuzz the eb-keep-logs parsers in safe optimization with a bounded --fuzz limit").dependOn(&fuzz_run.step);
+
     const test_step = b.step("test", "Run the unit tests, the command-line suites and the expected-output cases");
+    test_step.dependOn(&b.addRunArtifact(fuzz_replay).step);
     test_step.dependOn(&b.addRunArtifact(unit).step);
     test_step.dependOn(&cli_run.step);
     test_step.dependOn(&suite.step);

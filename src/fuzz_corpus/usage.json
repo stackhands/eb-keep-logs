@@ -1,0 +1,1 @@
+{"schema_version":1,"kind":"usage","selection":"all","software":"/s","modules":"/m","since":null,"packages":[{"name":"hello","version":"2.12.1","module":"hello/2.12.1","active":true,"hits":2,"last":"1735689600"}]}

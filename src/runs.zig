@@ -191,8 +191,21 @@ fn scanOne(scratch: Allocator, slice: []const u8, exec: []const u8) (Allocator.E
     };
 }
 
+/// The runs report as one line of JSON. `exec` and every field of `items`
+/// go through `utf8_text.utf8`, so a DEL, a C1 control, a line separator or
+/// a bidi override is U+FFFD and every field stays a JSON string.
 pub fn formatJson(gpa: Allocator, exec: []const u8, items: []const JsonRun) ![]u8 {
-    const report: JsonReport = .{ .exec = exec, .runs = items };
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const clean = try a.alloc(JsonRun, items.len);
+    for (items, clean) |item, *out| out.* = .{
+        .user = try utf8_text.utf8(a, item.user),
+        .host = try utf8_text.utf8(a, item.host),
+        .time = try utf8_text.utf8(a, item.time),
+        .path = try utf8_text.utf8(a, item.path),
+    };
+    const report: JsonReport = .{ .exec = try utf8_text.utf8(a, exec), .runs = clean };
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
     try std.json.Stringify.value(report, .{}, &out.writer);
@@ -284,4 +297,61 @@ test "formatRuns keeps one line when a field contains a break or a control" {
     const none = try formatRuns(gpa, "{}", "ok\nuser=root");
     defer gpa.free(none);
     try std.testing.expectEqualStrings("no run of ok\u{FFFD}user=root\n", none);
+}
+
+test "formatJson replaces a DEL, a C1 control and a bidi override in a run" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text =
+        \\{"userT":{"user":"a\u007fb","exec_path":"/bin/x\u202e","syshost":"h\u0085","start_time":"1"}}
+    ;
+    const items = try collectRuns(a, text, "x\u{202E}");
+    const got = try formatJson(a, "x", items);
+    try std.testing.expectEqualStrings(
+        "{\"schema_version\":1,\"kind\":\"runs\",\"exec\":\"x\",\"runs\":[{\"user\":\"a\u{FFFD}b\",\"host\":\"h\u{FFFD}\",\"time\":\"1\",\"path\":\"/bin/x\u{FFFD}\"}]}\n",
+        got,
+    );
+    const raw = try formatJson(a, "x\xff", &.{.{ .user = "u\xff", .host = "", .time = "", .path = "p" }});
+    try std.testing.expect(std.unicode.utf8ValidateSlice(raw));
+    try std.testing.expect(std.mem.indexOf(u8, raw, "\"exec\":\"x\u{FFFD}\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, raw, "\"user\":\"u\u{FFFD}\"") != null);
+}
+
+const fuzz_corpus = @import("fuzz_corpus.zig");
+
+const fuzz_runs_seeds = [_][]const u8{
+    fuzz_corpus.entry(&.{ "run", fuzz_corpus.raw("xalt-run.json") }),
+    fuzz_corpus.entry(&.{ "x\u{202E}", fuzz_corpus.raw("xalt-controls.json") }),
+    fuzz_corpus.entry(&.{ "/opt/pkg/bin/x", fuzz_corpus.raw("xalt-pkg.json") }),
+    fuzz_corpus.entry(&.{ "", "" }),
+};
+
+fn fuzzRunsJson(_: void, smith: *std.testing.Smith) anyerror!void {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var qbuf: [256]u8 = undefined;
+    const exec = qbuf[0..smith.slice(&qbuf)];
+    var buf: [4096]u8 = undefined;
+    const raw = buf[0..smith.slice(&buf)];
+    const items = collectRuns(a, raw, exec) catch |err| switch (err) {
+        error.BadJson => return,
+        error.OutOfMemory => return err,
+    };
+    const body = try formatJson(a, exec, items);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(body));
+    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, a, body, .{});
+    try std.testing.expect(parsed.object.get("exec").? == .string);
+    for (parsed.object.get("runs").?.array.items) |row| {
+        for ([_][]const u8{ "user", "host", "time", "path" }) |k| {
+            const v = row.object.get(k).?;
+            try std.testing.expect(v == .string);
+            try std.testing.expectEqualStrings(v.string, try utf8_text.utf8(a, v.string));
+        }
+    }
+}
+
+test "fuzz runs JSON" {
+    try std.testing.fuzz({}, fuzzRunsJson, .{ .corpus = &fuzz_runs_seeds });
 }

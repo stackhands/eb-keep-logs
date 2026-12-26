@@ -1,0 +1,5 @@
+== 2026-01-01 00:00:00,000 INFO building and installing hello/2.12.1
+== 2026-01-01 00:00:01,000 INFO processing EasyBuild easyconfig /r/hello-2.12.1.eb
+== 2026-01-01 00:00:02,000 INFO [hello/2.12.1] running step build
+hello.c:3:5: error: expected ';'
+== 2026-01-01 00:00:03,000 ERROR EasyBuild encountered an error: build failed (took 2 secs) (at /x/build_log.py:1 in error)

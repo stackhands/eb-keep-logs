@@ -3798,3 +3798,30 @@ test "lastLine" {
     try std.testing.expectEqual(@as(?[]const u8, null), lastLine("\n"));
     try std.testing.expectEqual(@as(?[]const u8, null), lastLine("/b.log\n\n"));
 }
+
+const fuzz_corpus = @import("fuzz_corpus.zig");
+const fuzz_scratch = @import("fuzz_scratch.zig");
+
+const fuzz_main_seeds = [_][]const u8{
+    fuzz_corpus.entry(&.{"30"}),
+    fuzz_corpus.entry(&.{"99999999999999999999"}),
+    fuzz_corpus.seed("date.txt"),
+    fuzz_corpus.seed("empty.bin"),
+};
+
+fn mainChild(raw: []const u8) void {
+    _ = parseDays("--days", raw);
+    if (parseSeconds(raw) > max_lock_timeout) std.os.linux.exit_group(3);
+}
+
+fn fuzzMainNumbers(_: void, smith: *std.testing.Smith) anyerror!void {
+    var buf: [64]u8 = undefined;
+    const raw = buf[0..smith.slice(&buf)];
+    const status = try fuzz_scratch.inChild([]const u8, raw, mainChild);
+    try std.testing.expect(status == 0 or status == 2);
+    if (allDigits(raw) and raw.len > 0 and raw.len < 19) try std.testing.expectEqual(@as(u8, 0), status);
+}
+
+test "fuzz rotate day and second counts" {
+    try std.testing.fuzz({}, fuzzMainNumbers, .{ .corpus = &fuzz_main_seeds });
+}

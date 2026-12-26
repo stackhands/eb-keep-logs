@@ -50,6 +50,8 @@ zig-out/bin/eb-keep-logs --version
 
 `zig build test` runs its unit tests, the command-line suites against the binary, and `tests/test_cases.sh`.
 `zig build cli` runs the Zig command-line tests under `tests/cli`.
+`zig build fuzz` runs the fuzz tests of the parsers in safe optimization, bounded by `-Dfuzz-limit`.
+`zig build comparator` checks the Lean 4 theorems of `formal/FuzzInputs.lean` against `formal/ComparatorChallenges/`.
 `tests/test_cases.sh` compares the binary's output on fixed invocations with the expected output under `tests/golden/cases`.
 
 `zig build formal` checks the Lean 4 proofs and the Temporal Logic of Actions models in `formal/`.

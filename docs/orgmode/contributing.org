@@ -33,6 +33,8 @@ zig build test
 
 This runs the unit tests, the command-line suites against the binary, and =tests/test_cases.sh=.
 =zig build cli= runs the Zig command-line tests under =tests/cli=.
+=zig build fuzz= runs the fuzz tests of the parsers in safe optimization, bounded by =-Dfuzz-limit=.
+=zig build comparator= checks the Lean 4 theorems of =formal/FuzzInputs.lean= against =formal/ComparatorChallenges/=.
 =tests/test_cases.sh= compares the binary's output on fixed invocations with the files under =tests/golden/cases=.
 A change that alters one of those outputs on purpose rewrites them with =RECORD=1 TOOL_BIN=zig-out/bin/eb-keep-logs bash tests/test_cases.sh=; the diff of =tests/golden= shows what changed.
 

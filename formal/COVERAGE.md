@@ -638,3 +638,14 @@ The depth of that search is 3.
 The checker on that config rejects `TypeOK` at state 2.
 That state has `pc = "bogus"`.
 The depth of that search is 2.
+
+`formal/FuzzInputs.lean` covers the fuzz step and the parsers it checks.
+`formal/ComparatorChallenges/Model.lean` holds the definitions that file imports.
+`formal/FuzzInputs.lean` has 20 theorems.
+Each theorem has one `formal/FuzzInputs-broken-*.lean` file.
+`runs_json_drops_controls` states that `formatJson` in `src/runs.zig` drops DEL, C1 controls and bidi overrides.
+`lifecycle_json_drops_controls` states the same for `formatJson` in `src/lifecycle.zig`.
+`policy_refuses_nul_comment` states that `parsePolicy` refuses a NUL in a comment on its own line and after a value.
+`bundle_key_separates_fields` states that `modulesKey` leaves one unescaped `=` on each module line.
+`formal/FuzzInputs.tla` checks `TypeOK` and eight invariants.
+Each of those properties has a `formal/FuzzInputs-broken-*.cfg` config that violates it.
