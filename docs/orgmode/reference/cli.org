@@ -19,7 +19,7 @@ eb-keep-logs failures [--package PACKAGE] [--target TARGET] [--since DATE] [--un
 eb-keep-logs loads --module NAME [--json] FILE
 eb-keep-logs runs --exec PATH [--json] FILE
 eb-keep-logs used --prefix PREFIX [--json] [--require-none] FILE...
-eb-keep-logs usage --software DIR --modules DIR [--since EPOCH] [--unused | --active] [--json] FILE...
+eb-keep-logs usage --software DIR --modules DIR [--since EPOCH] [--unused | --active] [--top N] [--json] FILE...
 eb-keep-logs pending [--json] FILE
 eb-keep-logs test-bundle --test-id ID --suite-revision REV --eessi-target TARGET --stdout FILE --stderr FILE [--input FILE ...] [--module NAME=PATH ...] --seed SEED --allocation TEXT --binding TEXT --cpu TEXT --gpu TEXT [--out FILE]
 eb-keep-logs test-compare [--json] BUNDLE...
@@ -64,7 +64,8 @@ eb-keep-logs --version
 | =--since EPOCH=, =--since=EPOCH=                 | =usage=  | Count records at or after the non-negative epoch time; leave out records with no numeric time.                                              |
 | =--unused=                                       | =usage=  | Print only installed =Name/Version= entries with no hit.                                                                                    |
 | =--active=                                       | =usage=  | Print only installed =Name/Version= entries with a hit, in the listing format =eb-stack stack gap --site= reads.                            |
-| =--json=                                         | =usage=  | Print one line of JSON instead of text.                                                                                                      |
+| =--top N=, =--top=N=                             | =usage=  | List at most =N= installed modules with at least one hit, most hits first. Equal hit counts keep =Name/Version= order. =N= is an integer from 1 to 65535. =--top= with =--unused= is refused. The command only reads. |
+| =--json=                                         | =usage=  | Print one line of JSON instead of text. With =--top=, the document has kind =usage-top=, selection =top= and =top=.                          |
 | =--test-id ID=, =--test-id=ID=                  | =test-bundle= | Required. Stable test identity shared by the same test across sites and runs.                                                               |
 | =--suite-revision REV=, =--suite-revision=REV=  | =test-bundle= | Required. Test-suite revision string.                                                                                                        |
 | =--eessi-target TARGET=, =--eessi-target=TARGET= | =test-bundle= | Required. EESSI target identifier.                                                                                                           |
@@ -461,7 +462,7 @@ The shell script has no =used=.
 
 ** usage
 
-=usage --software DIR --modules DIR [--since EPOCH] [--unused | --active] [--json] FILE...= compares the installed software below =DIR= with XALT and Lmod records.
+=usage --software DIR --modules DIR [--since EPOCH] [--unused | --active] [--top N] [--json] FILE...= compares the installed software below =DIR= with XALT and Lmod records.
 An installed entry is each directory =DIR/Name/Version=.
 An XALT run, run-library, link, link-library or package path below the software directory is a hit on the =Name/Version= in its first two path components.
 An Lmod ModuleUsageTracking record is a hit on its =module=NAME/Version= when its =path= is below the modules directory.
@@ -480,13 +481,26 @@ unused Name/Version
 That active listing is a module listing accepted directly by =eb-stack stack gap --site=; =usage= does not classify gaps or replace that command.
 =--unused= and =--active= are mutually exclusive.
 
+=--top N= lists at most =N= installed modules that have at least one hit, most hits first.
+Equal hit counts keep the =Name/Version= order of the full listing.
+A module with no hit is left out.
+When =N= is larger than the number of modules with a hit, the ranking lists all of them.
+=N= is an integer from 1 to 65535.
+=--top= with =--unused= is refused.
+=--since= still decides which records count.
+Without =--active=, each ranked row keeps the form =active Name/Version hits=N last=EPOCH=.
+With =--active=, each ranked row is one =Name/Version= line.
+The ranking only reads.
+
 =--since EPOCH= counts a record only when its numeric time is at least =EPOCH=.
 It therefore leaves out XALT package records and other records without a time.
 Epoch values may include a fractional part and must be finite and non-negative.
 
-With =--json= the document has =schema_version= 1, =kind= ="usage"=, =software=, =modules=, =since= (the argument as text or =null=), =selection= (="all"=, ="unused"= or ="active"=), and a sorted =packages= array.
+With =--json= and without =--top=, the document has =schema_version= 1, =kind= ="usage"=, =software=, =modules=, =since= (the argument as text or =null=), =selection= (="all"=, ="unused"= or ="active"=), and a sorted =packages= array.
 Each package has =name=, =version=, =module=, =active=, =hits= and =last= (a time string or =null=).
 The selection filters the JSON array as it filters text.
+With =--json= and =--top=, the document has =schema_version= 1, =kind= ="usage-top"=, =software=, =modules=, =since=, =selection= ="top"=, =top= (the =N= given) and =packages= in most-hits-first order.
+=lifecycle= refuses that document, because its =kind= is not ="usage"=.
 The shell script has no =usage=.
 
 | Option / argument | Meaning |
@@ -496,7 +510,8 @@ The shell script has no =usage=.
 | =--since EPOCH= | Count timed records at or after =EPOCH=. |
 | =--unused= | List installed entries with no hit. |
 | =--active= | List installed entries with at least one hit. |
-| =--json= | Print one JSON document instead of text. |
+| =--top N= | List at most =N= installed modules with at least one hit, most hits first. =N= is an integer from 1 to 65535. Refused together with =--unused=. |
+| =--json= | Print one JSON document instead of text. With =--top=, the kind is =usage-top=. |
 | =FILE= | One or more concatenated-XALT-JSON or Lmod usage-log files. Unreadable files, truncated JSON, or files containing neither JSON objects nor Lmod records are refused. |
 
 
@@ -541,7 +556,7 @@ The shell script has no =lifecycle=.
 | =--rebuild-set FILE= | Precomputed =rebuild-set.json= from =eb-stack rebuild-set=. Mutually exclusive with =--easyconfigs=. |
 | =--now EPOCH= | Reference epoch time in seconds. Default: =EB_KEEP_LOGS_NOW=, else current time. |
 | =--json= | Print one JSON document instead of text. |
-| =FILE= | JSON output from =eb-keep-logs usage --json= with =selection= ="all"=. Required. |
+| =FILE= | JSON output from =eb-keep-logs usage --json= with =selection= ="all"=. Required. A =usage --top --json= document is refused, because its =kind= is ="usage-top"=. |
 
 
 ** runs
@@ -780,16 +795,17 @@ otherwise lose, and keep the pipeline's log tree bounded.
           One or more files of concatenated XALT JSON objects and/or Lmod
           ModuleUsageTracking lines. Required.
   eb-keep-logs usage --software DIR --modules DIR [--since EPOCH]
-                     [--unused | --active] [--json] FILE...
+                     [--unused | --active] [--top N] [--json] FILE...
       Compare installed DIR/Name/Version software with XALT and Lmod
       records. XALT paths below the software directory and Lmod module
       loads below the modules directory count as hits. By default, print
       every installed Name/Version with its state, hit count and newest
       time. --unused and --active print only Name/Version lines;
-      --active output is accepted by eb-stack stack gap --site. --since
-      ignores records older than EPOCH and records without a time.
-      --json prints one JSON document with schema_version 1. Zig build
-      only.
+      --active output is accepted by eb-stack stack gap --site. --top N
+      lists at most N installed modules with at least one hit, most hits
+      first. --since ignores records older than EPOCH and records without
+      a time. --json prints one JSON document with schema_version 1.
+      With --top, that document has kind usage-top. Zig build only.
       --software DIR, --software=DIR
           The software install tree, with Name/Version directories.
           Required.
@@ -802,8 +818,17 @@ otherwise lose, and keep the pipeline's log tree bounded.
           List installed Name/Version entries with no hit.
       --active
           List installed Name/Version entries with at least one hit.
+      --top N, --top=N
+          List at most N installed modules with at least one hit, most
+          hits first. Equal hit counts keep Name/Version order. A module
+          with no hit is left out. N is an integer from 1 to 65535.
+          --top with --unused is refused. With --active, each row is one
+          Name/Version line; without it, the row stays active
+          Name/Version hits=N last=EPOCH. --since still chooses which
+          records count. This only reads.
       --json
-          Print one line of JSON instead.
+          Print one line of JSON instead. With --top, the document has
+          kind usage-top, selection top and top.
       FILE
           One or more files of concatenated XALT JSON objects and/or Lmod
           ModuleUsageTracking lines. Required.

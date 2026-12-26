@@ -248,16 +248,17 @@ const usage_text =
     \\          One or more files of concatenated XALT JSON objects and/or Lmod
     \\          ModuleUsageTracking lines. Required.
     \\  eb-keep-logs usage --software DIR --modules DIR [--since EPOCH]
-    \\                     [--unused | --active] [--json] FILE...
+    \\                     [--unused | --active] [--top N] [--json] FILE...
     \\      Compare installed DIR/Name/Version software with XALT and Lmod
     \\      records. XALT paths below the software directory and Lmod module
     \\      loads below the modules directory count as hits. By default, print
     \\      every installed Name/Version with its state, hit count and newest
     \\      time. --unused and --active print only Name/Version lines;
-    \\      --active output is accepted by eb-stack stack gap --site. --since
-    \\      ignores records older than EPOCH and records without a time.
-    \\      --json prints one JSON document with schema_version 1. Zig build
-    \\      only.
+    \\      --active output is accepted by eb-stack stack gap --site. --top N
+    \\      lists at most N installed modules with at least one hit, most hits
+    \\      first. --since ignores records older than EPOCH and records without
+    \\      a time. --json prints one JSON document with schema_version 1.
+    \\      With --top, that document has kind usage-top. Zig build only.
     \\      --software DIR, --software=DIR
     \\          The software install tree, with Name/Version directories.
     \\          Required.
@@ -270,8 +271,17 @@ const usage_text =
     \\          List installed Name/Version entries with no hit.
     \\      --active
     \\          List installed Name/Version entries with at least one hit.
+    \\      --top N, --top=N
+    \\          List at most N installed modules with at least one hit, most
+    \\          hits first. Equal hit counts keep Name/Version order. A module
+    \\          with no hit is left out. N is an integer from 1 to 65535.
+    \\          --top with --unused is refused. With --active, each row is one
+    \\          Name/Version line; without it, the row stays active
+    \\          Name/Version hits=N last=EPOCH. --since still chooses which
+    \\          records count. This only reads.
     \\      --json
-    \\          Print one line of JSON instead.
+    \\          Print one line of JSON instead. With --top, the document has
+    \\          kind usage-top, selection top and top.
     \\      FILE
     \\          One or more files of concatenated XALT JSON objects and/or Lmod
     \\          ModuleUsageTracking lines. Required.
