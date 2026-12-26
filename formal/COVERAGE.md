@@ -552,3 +552,56 @@ The depth of that search is 2.
 The model checker on that config rejects `OlderKeptFirst` at state 2.
 That state has `taken = 1`.
 The depth of that search is 2.
+
+`formal/UsageTop.lean` covers `topRows` and `cmdUsage` in `src/usage.zig`.
+The ranking keeps at most N modules for every list of modules.
+No omitted module with a hit has more hits than a ranked module.
+A module with no hit stays out of every ranking.
+Equal hit counts keep the earlier `Name/Version` first.
+Each of the 18 theorems of that file is rejected by at least one broken Lean 4 file.
+Each broken Lean 4 file keeps those theorems word for word.
+`formal/UsageTop-broken-limit.lean` keeps one module past N.
+Lean rejects `ranking_holds_at_most_n` and `ranking_holds_at_most_n_any` on that file.
+The same file fails `equal_hits_keep_name_order_on_sample` and `equal_hits_keep_name_order`.
+`no_omitted_module_with_a_hit_has_more_hits_any` and `a_module_without_a_hit_stays_out_any` fail there as well.
+`formal/UsageTop-broken-hits.lean` ranks the fewer hits first and keeps a module with no hit.
+Lean rejects `no_omitted_module_with_a_hit_has_more_hits` and `equal_hits_keep_name_order_on_sample` on that file.
+The same file fails `a_module_without_a_hit_stays_out` and `a_module_without_a_hit_stays_out_any`.
+`before_ge` and `not_before_le` fail there as well.
+`formal/UsageTop-broken-order.lean` keeps the later `Name/Version` first when hit counts are equal.
+Lean rejects `equal_hits_keep_name_order_on_sample`, `before_name` and `not_before_name` on that file.
+`formal/UsageTop-broken-drop.lean` drops modules while ranking.
+Lean rejects `equal_hits_keep_name_order_on_sample`, `insert_perm` and `order_perm` on that file.
+The same file fails `insert_desc`, `order_desc`, `insert_name` and `order_name`.
+`formal/UsageTop.tla` covers the same two functions.
+`TypeOK` says the phase, the counts and the write flag stay in their ranges.
+`RankingWritesNothing` says the ranking writes nothing.
+`AtMostN` says the ranking keeps at most N modules.
+`OnlyHitsRanked` says a ranked module has at least one hit.
+`NoOmittedHasMore` says no omitted module with a hit has more hits than a ranked module.
+`NameOrderKept` says equal hit counts keep the earlier `Name/Version` first.
+The Temporal Logic of Actions checker finds 6 states, 5 of them distinct, and the depth of that search is 5.
+`formal/UsageTop-broken.cfg` writes during the ranking.
+The checker on that config rejects `RankingWritesNothing` at state 2.
+That state has `written = TRUE`.
+The depth of that search is 2.
+`formal/UsageTop-broken-limit.cfg` keeps ranking after N modules.
+The checker on that config rejects `AtMostN` at state 4.
+That state has `taken = 3`.
+The depth of that search is 4.
+`formal/UsageTop-broken-idle.cfg` ranks a module with no hit.
+The checker on that config rejects `OnlyHitsRanked` at state 5.
+That state has `taken = 4`.
+The depth of that search is 5.
+`formal/UsageTop-broken-order.cfg` ranks the fewer hits first.
+The checker on that config rejects `NoOmittedHasMore` at state 2.
+That state has `taken = 1`.
+The depth of that search is 2.
+`formal/UsageTop-broken-tie.cfg` keeps the later `Name/Version` first when hit counts are equal.
+The checker on that config rejects `NameOrderKept` at state 3.
+That state has `taken = 2`.
+The depth of that search is 3.
+`formal/UsageTop-broken-phase.cfg` moves the ranking to an unknown phase.
+The checker on that config rejects `TypeOK` at state 2.
+That state has `pc = "bogus"`.
+The depth of that search is 2.

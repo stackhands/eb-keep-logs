@@ -59,5 +59,6 @@ test "report commands match their JSON Schema files" {
     try accept(&fx, "pending", &.{ "pending", "--json", try fx.path("dry.txt") });
     try accept(&fx, "used", &.{ "used", "--prefix", try fx.fmt("{s}/Foo/1.0", .{software}), "--json", try fx.path("xalt.json") });
     try accept(&fx, "usage", &.{ "usage", "--software", software, "--modules", modules, "--json", try fx.path("xalt.json"), try fx.path("lmod.log") });
+    try accept(&fx, "usage-top", &.{ "usage", "--software", software, "--modules", modules, "--top", "1", "--json", try fx.path("xalt.json"), try fx.path("lmod.log") });
     try accept(&fx, "lifecycle", &.{ "lifecycle", "--policy", try fx.path("policy.toml"), "--now", try fx.fmt("{d}", .{now}), "--json", try fx.path("usage.json") });
 }

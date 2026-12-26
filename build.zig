@@ -136,7 +136,7 @@ pub fn build(b: *std.Build) void {
     lean_pin.has_side_effects = true;
     lean_pin.expectExitCode(0);
     formal.dependOn(&lean_pin.step);
-    const lean_good = [_][]const u8{ "FailuresPass.lean", "FailuresQuiet.lean", "FailureCauses.lean", "CauseKey.lean", "HistorySlowest.lean", "OpenLogs.lean", "FollowList.lean", "CliSchema.lean", "CliHarness.lean", "BundleRead.lean", "RebuildSet.lean", "LifecycleGate.lean", "ModulercLine.lean", "LoadsRecord.lean", "RunsMatch.lean", "UsedPrefix.lean", "UsageSince.lean", "UsageNames.lean", "PendingMark.lean", "ReportUtf8.lean" };
+    const lean_good = [_][]const u8{ "FailuresPass.lean", "FailuresQuiet.lean", "FailureCauses.lean", "CauseKey.lean", "HistorySlowest.lean", "OpenLogs.lean", "FollowList.lean", "CliSchema.lean", "CliHarness.lean", "BundleRead.lean", "RebuildSet.lean", "LifecycleGate.lean", "ModulercLine.lean", "LoadsRecord.lean", "RunsMatch.lean", "UsedPrefix.lean", "UsageSince.lean", "UsageNames.lean", "UsageTop.lean", "PendingMark.lean", "ReportUtf8.lean" };
     for (lean_good) |file| {
         const run = b.addSystemCommand(&.{ "lean", file });
         run.setCwd(b.path("formal"));
@@ -208,6 +208,10 @@ pub fn build(b: *std.Build) void {
         .{ .file = "ReportUtf8-broken-control.lean", .match = "Tactic `decide` proved that the proposition" },
         .{ .file = "ReportUtf8-broken-delete.lean", .match = "Tactic `decide` proved that the proposition" },
         .{ .file = "HistorySlowest-broken.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "UsageTop-broken-limit.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "UsageTop-broken-hits.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "UsageTop-broken-order.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "UsageTop-broken-drop.lean", .match = "Tactic `decide` proved that the proposition" },
     };
     for (lean_broken) |item| {
         const run = b.addSystemCommand(&.{ "lean", item.file });
@@ -297,6 +301,13 @@ pub fn build(b: *std.Build) void {
         .{ .model = "formal/HistorySlowest.tla", .cfg = "formal/HistorySlowest-broken-limit.cfg", .meta = ".zig-cache/tlc-slowest-broken-limit", .code = 12, .expect = &.{ "Error: Invariant AtMostN is violated.", "State 4: <Select", "taken = 3", "The depth of the complete state graph search is 4." } },
         .{ .model = "formal/HistorySlowest.tla", .cfg = "formal/HistorySlowest-broken-order.cfg", .meta = ".zig-cache/tlc-slowest-broken-order", .code = 12, .expect = &.{ "Error: Invariant NoOmittedSlower is violated.", "State 2: <Select", "taken = 1", "The depth of the complete state graph search is 2." } },
         .{ .model = "formal/HistorySlowest.tla", .cfg = "formal/HistorySlowest-broken-tie.cfg", .meta = ".zig-cache/tlc-slowest-broken-tie", .code = 12, .expect = &.{ "Error: Invariant OlderKeptFirst is violated.", "State 2: <Select", "taken = 1", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/UsageTop.tla", .cfg = "formal/UsageTop.cfg", .meta = ".zig-cache/tlc-usage-top", .code = 0, .expect = &.{ "Model checking completed. No error has been found.", "6 states generated, 5 distinct states found", "The depth of the complete state graph search is 5." } },
+        .{ .model = "formal/UsageTop.tla", .cfg = "formal/UsageTop-broken.cfg", .meta = ".zig-cache/tlc-usage-top-broken", .code = 12, .expect = &.{ "Error: Invariant RankingWritesNothing is violated.", "State 2: <Rank", "written = TRUE", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/UsageTop.tla", .cfg = "formal/UsageTop-broken-limit.cfg", .meta = ".zig-cache/tlc-usage-top-broken-limit", .code = 12, .expect = &.{ "Error: Invariant AtMostN is violated.", "State 4: <Rank", "taken = 3", "The depth of the complete state graph search is 4." } },
+        .{ .model = "formal/UsageTop.tla", .cfg = "formal/UsageTop-broken-idle.cfg", .meta = ".zig-cache/tlc-usage-top-broken-idle", .code = 12, .expect = &.{ "Error: Invariant OnlyHitsRanked is violated.", "State 5: <Rank", "taken = 4", "The depth of the complete state graph search is 5." } },
+        .{ .model = "formal/UsageTop.tla", .cfg = "formal/UsageTop-broken-order.cfg", .meta = ".zig-cache/tlc-usage-top-broken-order", .code = 12, .expect = &.{ "Error: Invariant NoOmittedHasMore is violated.", "State 2: <Rank", "taken = 1", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/UsageTop.tla", .cfg = "formal/UsageTop-broken-tie.cfg", .meta = ".zig-cache/tlc-usage-top-broken-tie", .code = 12, .expect = &.{ "Error: Invariant NameOrderKept is violated.", "State 3: <Rank", "taken = 2", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/UsageTop.tla", .cfg = "formal/UsageTop-broken-phase.cfg", .meta = ".zig-cache/tlc-usage-top-broken-phase", .code = 12, .expect = &.{ "Error: Invariant TypeOK is violated.", "State 2: <Rank", "pc = \"bogus\"", "The depth of the complete state graph search is 2." } },
     };
     for (tla_runs) |item| {
         const run = b.addSystemCommand(&.{

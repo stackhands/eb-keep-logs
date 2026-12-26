@@ -9,8 +9,8 @@ const Value = std.json.Value;
 pub const Error = error{ SchemaMismatch, UnknownKeyword, BadSchema, OutOfMemory };
 
 const known = [_][]const u8{
-    "$schema",   "$id",      "title",   "$defs",    "$ref",       "type",                 "const", "enum",  "minimum",
-    "minLength", "minItems", "pattern", "required", "properties", "additionalProperties", "items", "oneOf",
+    "$schema", "$id",       "title",    "$defs",   "$ref",     "type",       "const",                "enum",  "minimum",
+    "maximum", "minLength", "minItems", "pattern", "required", "properties", "additionalProperties", "items", "oneOf",
 };
 
 pub const Checker = struct {
@@ -65,6 +65,11 @@ pub const Checker = struct {
         if (s.get("minimum")) |m| {
             if (number(value)) |v| {
                 if (v < (number(m) orelse return error.BadSchema)) return self.fail("below minimum", .{});
+            }
+        }
+        if (s.get("maximum")) |m| {
+            if (number(value)) |v| {
+                if (v > (number(m) orelse return error.BadSchema)) return self.fail("above maximum", .{});
             }
         }
         if (value == .string) {
@@ -228,6 +233,19 @@ test "schema checker accepts a fitting document and refuses a misfit" {
     try std.testing.expect((try validate(a, schema, good)) == null);
     try std.testing.expect((try validate(a, schema, bad)) != null);
     try std.testing.expect((try validate(a, schema, wrong)) != null);
+}
+
+test "schema checker refuses a number above maximum" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const schema = try std.json.parseFromSliceLeaky(Value, a,
+        \\{"type":"integer","minimum":1,"maximum":65535}
+    , .{});
+    const top = try std.json.parseFromSliceLeaky(Value, a, "65535", .{});
+    const over = try std.json.parseFromSliceLeaky(Value, a, "65536", .{});
+    try std.testing.expect((try validate(a, schema, top)) == null);
+    try std.testing.expect((try validate(a, schema, over)) != null);
 }
 
 test "schema checker accepts oneOf and refuses a pattern miss" {
