@@ -1,0 +1,17 @@
+{
+  "challenge_module": "ComparatorChallenges.FailureCauses",
+  "solution_module": "FailureCauses",
+  "theorem_names": [
+    "sumCounts_add",
+    "fold_sum",
+    "counts_sum_any",
+    "counts_sum_to_failed"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

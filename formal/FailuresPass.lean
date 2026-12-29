@@ -2,11 +2,7 @@
   Data invariants for MeasureFailures.one in src/why.zig.
 -/
 
-def measureWidth (width seen : Nat) : Nat :=
-  Nat.max width seen
-
-def measureFailed (failed : Nat) : Nat :=
-  failed + 1
+import ComparatorChallenges.FailuresPassModel
 
 theorem width_covers_previous (width seen : Nat) :
     width ≤ measureWidth width seen :=
@@ -19,11 +15,6 @@ theorem width_covers_seen (width seen : Nat) :
 theorem failed_grows (failed : Nat) :
     measureFailed failed = failed + 1 :=
   rfl
-
-def countFailures : List Bool → Nat
-  | [] => 0
-  | true :: rest => countFailures rest + 1
-  | false :: rest => countFailures rest
 
 theorem count_empty : countFailures [] = 0 :=
   rfl

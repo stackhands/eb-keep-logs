@@ -238,3 +238,145 @@ test "failures --causes groups one coloured failure of two durations" {
     , .{ root, failure });
     try harness.expectOut(grouped, text);
 }
+
+test "failures --unresolved keeps the latest failure that no later success cleared" {
+    var fx = try harness.Fixture.init("failures-unresolved");
+    defer fx.deinit();
+    const cleared = try fx.run(&.{ "failures", "--unresolved", "--root", logs });
+    try harness.expectCode(cleared, 0);
+    try harness.expectErr(cleared, "");
+    try harness.expectOut(cleared, logs ++ ": 0 unresolved failures in 0 runs");
+
+    const before = try fx.run(&.{ "failures", "--unresolved", "--root", logs, "--until", "20261117_041222" });
+    try harness.expectCode(before, 0);
+    try harness.expectErr(before, "");
+    try harness.expectOut(before,
+        \\tests/fixtures/build-logs: 2 unresolved failures in 1 run
+        \\
+        \\RUN              TARGET          STEP         DURATION  NAME
+        \\20261117_041222  sapphirerapids  sanitycheck  2m54s     hello-2.12.1-GCCcore-13.3.0
+        \\20261117_041222  sapphirerapids  test         2m33s     hello-2.12.1-GCCcore-14.2.0
+    );
+
+    const bad = "== FAILED: Installation ended unsuccessfully: bad build in build step (took 10 secs)\n";
+    const good = "== COMPLETED: Installation ended successfully (took 5 secs)\n";
+    _ = try fx.mkdir("tree/20261110_010000/zen4");
+    _ = try fx.mkdir("tree/20261110_010000/a100");
+    _ = try fx.mkdir("tree/20261112_120000/zen4");
+    _ = try fx.mkdir("tree/20261112_120000/a100");
+    _ = try fx.mkdir("tree/20261115_080000/zen4");
+    _ = try fx.write("tree/20261110_010000/zen4/OpenMPI-5.0.stdout.log", bad);
+    _ = try fx.write("tree/20261110_010000/zen4/GROMACS-2024.1.stdout.log", bad);
+    _ = try fx.write("tree/20261110_010000/a100/GROMACS-2024.1.stdout.log", bad);
+    _ = try fx.write("tree/20261112_120000/zen4/OpenMPI-5.0.stdout.log", bad);
+    _ = try fx.write("tree/20261112_120000/zen4/GROMACS-2024.1.stdout.log", good);
+    _ = try fx.write("tree/20261112_120000/a100/GROMACS-2024.1.stdout.log", "== building\n");
+    _ = try fx.write("tree/20261115_080000/zen4/FFTW-3.3.stdout.log", bad);
+    const root = try fx.path("tree");
+
+    const all = try fx.run(&.{ "failures", "--root", root, "--unresolved" });
+    try harness.expectCode(all, 0);
+    try harness.expectErr(all, "");
+    try std.testing.expectEqualStrings(try fx.fmt("{s}: 3 unresolved failures in 3 runs", .{root}), harness.lineAt(all.stdout, 0));
+    try std.testing.expectEqualStrings("20261110_010000 a100 GROMACS-2024.1;20261112_120000 zen4 OpenMPI-5.0;20261115_080000 zen4 FFTW-3.3;", try harness.table(fx.a, all.stdout, 3, &.{ 0, 1, 4 }, ";", true));
+    const again = try fx.run(&.{ "failures", "--root", root, "--unresolved" });
+    try harness.expectOut(again, all.stdout);
+
+    const pkg = try fx.run(&.{ "failures", "--root", root, "--unresolved", "--package", "GROMACS" });
+    try std.testing.expectEqualStrings("20261110_010000 a100 GROMACS-2024.1;", try harness.table(fx.a, pkg.stdout, 3, &.{ 0, 1, 4 }, ";", true));
+    const tgt = try fx.run(&.{ "failures", "--root", root, "--unresolved", "--target", "zen4", "--since", "2026-11-11" });
+    try std.testing.expectEqualStrings("20261112_120000 OpenMPI-5.0;20261115_080000 FFTW-3.3;", try harness.table(fx.a, tgt.stdout, 3, &.{ 0, 4 }, ";", true));
+
+    const json = try fx.run(&.{ "failures", "--root", root, "--unresolved", "--json", "--target", "zen4", "--until", "2026-11-10" });
+    try harness.expectCode(json, 0);
+    const doc = try fx.json(json.stdout);
+    try harness.expectInt(try harness.get(doc, "schema_version"), 1);
+    try harness.expectStr(try harness.get(doc, "kind"), "failures-unresolved");
+    try harness.expectStr(try harness.get(doc, "target"), "zen4");
+    try harness.expectStr(try harness.get(doc, "until"), "2026-11-10");
+    const counts = try harness.get(doc, "counts");
+    try harness.expectInt(try harness.get(counts, "runs"), 1);
+    try harness.expectInt(try harness.get(counts, "failed"), 2);
+    const rows = try harness.get(doc, "failures");
+    try harness.expectStr(try harness.get(try harness.at(rows, 0), "name"), "GROMACS-2024.1");
+    try harness.expectStr(try harness.get(try harness.at(rows, 1), "name"), "OpenMPI-5.0");
+
+    try refused(&fx, "failures takes --causes or --unresolved, not both", &.{ "failures", "--root", root, "--unresolved", "--causes" });
+    const help = try fx.run(&.{ "failures", "--help" });
+    try std.testing.expectEqual(@as(usize, 2), harness.countContaining(help.stdout, "--unresolved"));
+}
+
+test "failures --unresolved parses like the other failures flags" {
+    var fx = try harness.Fixture.init("failures-unresolved-parse");
+    defer fx.deinit();
+    const until = &.{ "failures", "--unresolved", "--root", logs, "--until", "20261117_041222" };
+    const once = try fx.run(until);
+    try harness.expectCode(once, 0);
+    try harness.expectErr(once, "");
+    const twice = try fx.run(&.{ "failures", "--unresolved", "--unresolved", "--root", logs, "--until", "20261117_041222" });
+    try harness.expectCode(twice, 0);
+    try harness.expectErr(twice, "");
+    try harness.expectOut(twice, once.stdout);
+
+    const json_once = try fx.run(&.{ "failures", "--unresolved", "--json", "--root", logs, "--until", "20261117_041222" });
+    const json_twice = try fx.run(&.{ "failures", "--json", "--unresolved", "--json", "--root", logs, "--until", "20261117_041222" });
+    try harness.expectCode(json_once, 0);
+    try harness.expectErr(json_once, "");
+    try harness.expectErr(json_twice, "");
+    try harness.expectOut(json_twice, json_once.stdout);
+
+    const one = try fx.run(&.{ "failures", "--unresolved", "--root", logs, "--until", "20261117_041222", "--package", "hello-2.12.1-GCCcore-13.3.0" });
+    try harness.expectErr(one, "");
+    try harness.expectOut(one,
+        \\tests/fixtures/build-logs: 1 unresolved failure in 1 run
+        \\
+        \\RUN              TARGET          STEP         DURATION  NAME
+        \\20261117_041222  sapphirerapids  sanitycheck  2m54s     hello-2.12.1-GCCcore-13.3.0
+    );
+    const slash = try fx.run(&.{ "failures", "--unresolved", "--root", logs, "--until", "20261117_041222", "--package", "hello/2.12.1-GCCcore-13.3.0" });
+    try harness.expectOut(slash, one.stdout);
+    const window = try fx.run(&.{ "failures", "--unresolved", "--root", logs, "--since", "20261117_041222", "--until", "20261117_041222" });
+    try harness.expectOut(window, once.stdout);
+    const both = try fx.run(&.{ "failures", "--unresolved", "--root", logs, "--until", "20261117_041222", "--package", "hello-2.12.1-GCCcore-13.3.0", "--target", "sapphirerapids" });
+    try harness.expectOut(both, one.stdout);
+    const day = try fx.run(&.{ "failures", "--unresolved", "--root", logs, "--since", "20261117", "--until", "2026-11-17" });
+    try harness.expectOut(day, logs ++ ": 0 unresolved failures in 0 runs");
+    const later = try fx.run(&.{ "failures", "--unresolved", "--root", logs, "--since", "20261117_042207" });
+    try harness.expectOut(later, logs ++ ": 0 unresolved failures in 0 runs");
+    const missing = try fx.run(&.{ "failures", "--unresolved", "--root", logs, "--target", "missing" });
+    try harness.expectOut(missing, logs ++ ": 0 unresolved failures in 0 runs");
+    const plain_missing = try fx.run(&.{ "failures", "--root", logs, "--target", "missing" });
+    try harness.expectOut(plain_missing, logs ++ ": 0 failed builds in 0 runs");
+
+    const empty = try fx.run(&.{ "failures", "--unresolved", "--json", "--root", logs });
+    try harness.expectCode(empty, 0);
+    try harness.expectErr(empty, "");
+    const edoc = try fx.json(empty.stdout);
+    try harness.expectStr(try harness.get(edoc, "kind"), "failures-unresolved");
+    try harness.expectNull(try harness.get(edoc, "package"));
+    try harness.expectNull(try harness.get(edoc, "target"));
+    try harness.expectNull(try harness.get(edoc, "since"));
+    try harness.expectNull(try harness.get(edoc, "until"));
+    const counts = try harness.get(edoc, "counts");
+    try harness.expectInt(try harness.get(counts, "runs"), 0);
+    try harness.expectInt(try harness.get(counts, "failed"), 0);
+    try std.testing.expectEqual(@as(usize, 0), (try harness.get(edoc, "failures")).array.items.len);
+
+    try refused(&fx, "unknown option --unresolved=1", &.{ "failures", "--unresolved=1", "--root", logs });
+    try refused(&fx, "unknown option --causes=1", &.{ "failures", "--causes=1", "--root", logs });
+    try refused(&fx, "unknown option --json=1", &.{ "failures", "--json=1", "--root", logs });
+    try refused(&fx, "failures takes --causes or --unresolved, not both", &.{ "failures", "--causes", "--unresolved", "--root", logs });
+    try refused(&fx, "--until must not be earlier than --since", &.{ "failures", "--unresolved", "--since", "2026-11-18", "--until", "2026-11-17", "--root", logs });
+    try refused(&fx, "--package needs a package", &.{ "failures", "--unresolved", "--package=", "--root", logs });
+    try refused(&fx, "failures takes no positional argument, got 'extra'", &.{ "failures", "--unresolved", "extra" });
+
+    const help_unresolved = try fx.run(&.{ "failures", "--unresolved=1", "--help" });
+    const help_causes = try fx.run(&.{ "failures", "--help", "--causes=1" });
+    try harness.expectCode(help_unresolved, 0);
+    try harness.expectCode(help_causes, 0);
+    try harness.expectErr(help_unresolved, "");
+    try harness.expectErr(help_causes, "");
+    try harness.expectOut(help_unresolved, help_causes.stdout);
+    const plain_help = try fx.run(&.{ "failures", "--help" });
+    try harness.expectOut(help_unresolved, plain_help.stdout);
+}

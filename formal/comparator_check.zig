@@ -3,6 +3,8 @@
 //! Comparator runs when it is installed. Otherwise the fallback exports
 //! the challenge and the solution with `ExportStatement.lean` and compares
 //! the exported statements and the axioms the solution uses.
+//! A hygienic name's module path is ignored, so one statement elaborated
+//! in two modules still matches.
 //! Run from `formal/`.
 const std = @import("std");
 const Io = std.Io;
@@ -14,6 +16,10 @@ const configs = [_][]const u8{
     "ComparatorChallenges/Config.json",
     "ComparatorChallenges/Reports.json",
     "ComparatorChallenges/Logs.json",
+    "ComparatorChallenges/FailureCauses.json",
+    "ComparatorChallenges/FailuresPass.json",
+    "ComparatorChallenges/FailuresQuiet.json",
+    "ComparatorChallenges/FailuresUnresolved.json",
 };
 
 const permitted = [_][]const u8{ "propext", "Quot.sound", "Classical.choice" };
@@ -102,13 +108,50 @@ fn exportModule(ctx: Ctx, module: []const u8, theorems: []const []const u8, out_
     return text;
 }
 
+fn identStart(c: u8) bool {
+    return (c >= 'A' and c <= 'Z') or (c >= 'a' and c <= 'z') or c == '_';
+}
+
+fn identCont(c: u8) bool {
+    return identStart(c) or (c >= '0' and c <= '9');
+}
+
+/// Length of the dotted module and its trailing dot in a hygienic name
+/// `_@.Module.Name.1`, when a digit follows that dot.
+fn hygieneModuleLen(s: []const u8) ?usize {
+    var i: usize = 0;
+    while (i < s.len and identStart(s[i])) {
+        i += 1;
+        while (i < s.len and identCont(s[i])) i += 1;
+        if (i >= s.len or s[i] != '.') return null;
+        if (i + 1 < s.len and s[i + 1] >= '0' and s[i + 1] <= '9') return i + 1;
+        i += 1;
+    }
+    return null;
+}
+
+fn appendNormalized(gpa: std.mem.Allocator, out: *std.ArrayList(u8), line: []const u8) !void {
+    var i: usize = 0;
+    while (i < line.len) {
+        if (std.mem.startsWith(u8, line[i..], "_@.")) {
+            if (hygieneModuleLen(line[i + 3 ..])) |n| {
+                try out.appendSlice(gpa, "_@.");
+                i += 3 + n;
+                continue;
+            }
+        }
+        try out.append(gpa, line[i]);
+        i += 1;
+    }
+}
+
 fn statementLines(gpa: std.mem.Allocator, text: []const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
     var it = std.mem.splitScalar(u8, text, '\n');
     while (it.next()) |line| {
         if (std.mem.startsWith(u8, line, "axiom ")) continue;
-        try out.appendSlice(gpa, line);
+        try appendNormalized(gpa, &out, line);
         try out.append(gpa, '\n');
     }
     return out.toOwnedSlice(gpa);
@@ -169,7 +212,7 @@ pub fn main(init: std.process.Init) !void {
     }
 
     if (comparator == null) {
-        _ = try runChecked(ctx, &.{ "lake", "build", "FuzzInputs", "ComparatorChallenges" });
+        _ = try runChecked(ctx, &.{ "lake", "build", "FuzzInputs", "FailureCauses", "FailuresPass", "FailuresQuiet", "FailuresUnresolved", "ComparatorChallenges" });
     }
     for (configs, 0..) |path, i| {
         const cfg = try readConfig(ctx, path);
@@ -187,6 +230,24 @@ test "statement lines drop the axiom lines" {
     const got = try statementLines(gpa, "theorem t\ntype x\naxiom propext\nend\n");
     defer gpa.free(got);
     try std.testing.expectEqualStrings("theorem t\ntype x\nend\n\n", got);
+}
+
+test "hygiene names ignore the module of the statement" {
+    const gpa = std.testing.allocator;
+    const challenge = "type (lam x._@.ComparatorChallenges.FailureCauses.1._hyg d (c Nat []) (b 0))\n";
+    const solution = "type (lam x._@.FailureCauses.1._hyg d (c Nat []) (b 0))\n";
+    const want = try statementLines(gpa, challenge);
+    defer gpa.free(want);
+    const got = try statementLines(gpa, solution);
+    defer gpa.free(got);
+    try std.testing.expectEqualStrings(want, got);
+    try std.testing.expectEqualStrings("type (lam x._@.1._hyg d (c Nat []) (b 0))\n\n", want);
+    const other = try statementLines(gpa, "type (lam x._@.FailureCauses.2._hyg d (c Nat []) (b 0))\n");
+    defer gpa.free(other);
+    try std.testing.expect(!std.mem.eql(u8, want, other));
+    const kept = try statementLines(gpa, "type (c ComparatorChallenges.Model.groups [])\n");
+    defer gpa.free(kept);
+    try std.testing.expectEqualStrings("type (c ComparatorChallenges.Model.groups [])\n\n", kept);
 }
 
 test "only propext, Quot.sound and Classical.choice are permitted" {

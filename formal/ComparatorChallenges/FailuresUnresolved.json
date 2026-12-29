@@ -1,0 +1,19 @@
+{
+  "challenge_module": "ComparatorChallenges.FailuresUnresolved",
+  "solution_module": "FailuresUnresolved",
+  "theorem_names": [
+    "one_row_per_pair",
+    "no_row_has_a_later_success",
+    "row_is_the_latest_failure",
+    "rows_keep_walk_order",
+    "every_open_failure_is_listed",
+    "sample_lists_its_open_failures"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}
