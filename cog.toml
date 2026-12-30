@@ -14,6 +14,7 @@ pre_bump_hooks = [
 ]
 
 [commit_types]
+formal = { changelog_title = "Formal verification" }
 feat = { changelog_title = "Features", bump_minor = true }
 fix = { changelog_title = "Bug Fixes", bump_patch = true }
 security = { changelog_title = "Security", bump_patch = true }
