@@ -2,8 +2,12 @@
 //! and say why its builds failed: for each, the EasyBuild step it failed
 //! in, EasyBuild's message, and the line of its log that shows the error,
 //! with the lines around it. `history`: how each kept build of a package
-//! went, run by run, from EasyBuild's output. `failures`: list failed
-//! builds across runs under `--root`, filtered by recipe or date.
+//! went, run by run, from EasyBuild's output. `history --slowest N` lists
+//! at most N of those builds that recorded a duration, slowest first.
+//! Equal durations keep the older kept build first. `failures`: list
+//! failed builds across runs under `--root`, filtered by recipe or date.
+//! `--causes` groups those builds by the EasyBuild step and the error line.
+//! `--unresolved` lists the latest failure of each NAME and target that no later success cleared.
 const std = @import("std");
 const linux = std.os.linux;
 const common = @import("zig_common");
@@ -33,6 +37,15 @@ pub const schema_version = 1;
 fn die(comptime fmt: []const u8, args: anytype) noreturn {
     cli.die(tool, fmt, args);
 }
+
+const Warnings = struct {
+    quiet: bool = false,
+
+    fn warn(self: Warnings, comptime fmt: []const u8, args: anytype) void {
+        if (self.quiet) return;
+        cli.err(tool ++ ": " ++ fmt ++ "\n", args);
+    }
+};
 
 fn warn(comptime fmt: []const u8, args: anytype) void {
     cli.err(tool ++ ": " ++ fmt ++ "\n", args);
@@ -864,12 +877,16 @@ const Build = struct {
 /// the `.gz` is whole. A missing, empty, or unreadable plain file falls
 /// back to that `.gz`.
 fn buildsIn(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8) Allocator.Error![]const Build {
+    return buildsInWarned(gpa, arena, dir, dir_s, .{});
+}
+
+fn buildsInWarned(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8, warnings: Warnings) Allocator.Error![]const Build {
     var map: std.StringArrayHashMapUnmanaged(Build) = .empty;
     var dir_buf: [dir_buf_len]u8 align(8) = undefined;
     var it = fsx.DirIter.initBorrowed(dir, &dir_buf);
     defer it.deinit(gpa);
     while (it.next() catch |err| {
-        warn("cannot read {s}: {t}", .{ dir_s, err });
+        warnings.warn("cannot read {s}: {t}", .{ dir_s, err });
         return &.{};
     }) |e| {
         const kind, const name = logOf(e.name) orelse continue;
@@ -900,15 +917,15 @@ fn buildsIn(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8) 
 
 /// The text of one of a build's logs, or null, with a message, when it
 /// cannot be read.
-fn readOrWarn(gpa: Allocator, dir: fsx.fd_t, dir_s: []const u8, name: []const u8) ?[]u8 {
+fn readOrWarn(gpa: Allocator, dir: fsx.fd_t, dir_s: []const u8, name: []const u8, warnings: Warnings) ?[]u8 {
     return readLog(gpa, dir, name) catch |err| {
-        warn("cannot read {s}/{s}: {t}", .{ dir_s, name, err });
+        warnings.warn("cannot read {s}/{s}: {t}", .{ dir_s, name, err });
         return null;
     };
 }
 
-fn readNonEmpty(gpa: Allocator, dir: fsx.fd_t, dir_s: []const u8, name: []const u8) ?[]u8 {
-    const text = readOrWarn(gpa, dir, dir_s, name) orelse return null;
+fn readNonEmpty(gpa: Allocator, dir: fsx.fd_t, dir_s: []const u8, name: []const u8, warnings: Warnings) ?[]u8 {
+    const text = readOrWarn(gpa, dir, dir_s, name, warnings) orelse return null;
     if (text.len != 0) return text;
     gpa.free(text);
     return null;
@@ -916,9 +933,9 @@ fn readNonEmpty(gpa: Allocator, dir: fsx.fd_t, dir_s: []const u8, name: []const 
 
 /// `plain` when it has text, otherwise `alt`. `plain` is already the `.gz`
 /// when that is the only file; a non-empty plain log wins when both exist.
-fn readEither(gpa: Allocator, dir: fsx.fd_t, dir_s: []const u8, plain: ?[]const u8, alt: ?[]const u8) ?struct { []const u8, []u8 } {
-    if (plain) |name| if (readNonEmpty(gpa, dir, dir_s, name)) |text| return .{ name, text };
-    if (alt) |name| if (readNonEmpty(gpa, dir, dir_s, name)) |text| return .{ name, text };
+fn readEither(gpa: Allocator, dir: fsx.fd_t, dir_s: []const u8, plain: ?[]const u8, alt: ?[]const u8, warnings: Warnings) ?struct { []const u8, []u8 } {
+    if (plain) |name| if (readNonEmpty(gpa, dir, dir_s, name, warnings)) |text| return .{ name, text };
+    if (alt) |name| if (readNonEmpty(gpa, dir, dir_s, name, warnings)) |text| return .{ name, text };
     return null;
 }
 
@@ -928,8 +945,12 @@ const ReadOutcome = struct {
 };
 
 fn readOutcome(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8, b: Build) Allocator.Error!ReadOutcome {
+    return readOutcomeWarned(gpa, arena, dir, dir_s, b, .{});
+}
+
+fn readOutcomeWarned(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8, b: Build, warnings: Warnings) Allocator.Error!ReadOutcome {
     var out: ReadOutcome = .{};
-    if (readEither(gpa, dir, dir_s, b.stdout, b.stdout_alt)) |got| {
+    if (readEither(gpa, dir, dir_s, b.stdout, b.stdout_alt, warnings)) |got| {
         const name, const text = got;
         defer gpa.free(text);
         out.verdict = try verdict(arena, text);
@@ -944,12 +965,20 @@ fn readOutcome(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u
 /// session log means it failed. An empty, missing, or unreadable plain log
 /// falls back to its `.gz`.
 fn outcomeOf(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8, b: Build) Allocator.Error!Verdict {
-    return (try readOutcome(gpa, arena, dir, dir_s, b)).verdict;
+    return outcomeOfWarned(gpa, arena, dir, dir_s, b, .{});
+}
+
+fn outcomeOfWarned(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8, b: Build, warnings: Warnings) Allocator.Error!Verdict {
+    return (try readOutcomeWarned(gpa, arena, dir, dir_s, b, warnings)).verdict;
 }
 
 /// The failure a failed build's logs record: its kept session log when it
 /// has one, else EasyBuild's output. An empty plain log falls back to `.gz`.
 fn failureOf(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8, target: []const u8, b: Build, v: Verdict) Allocator.Error!Failure {
+    return failureOfWarned(gpa, arena, dir, dir_s, target, b, v, .{}, null);
+}
+
+fn failureOfWarned(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8, target: []const u8, b: Build, v: Verdict, warnings: Warnings, cause_line: ?*?[]const u8) Allocator.Error!Failure {
     const use_session = b.session != null or b.session_alt != null;
     const source: Source = if (use_session) .session else .stdout;
     const primary = if (use_session) b.session else b.stdout;
@@ -957,7 +986,7 @@ fn failureOf(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8,
     const fallback = primary orelse alt orelse b.stdout orelse b.stdout_alt.?;
     var log_name = fallback;
     var text_opt: ?[]u8 = null;
-    if (readEither(gpa, dir, dir_s, primary, alt)) |got| {
+    if (readEither(gpa, dir, dir_s, primary, alt, warnings)) |got| {
         const name, const text = got;
         log_name = name;
         text_opt = text;
@@ -982,6 +1011,10 @@ fn failureOf(gpa: Allocator, arena: Allocator, dir: fsx.fd_t, dir_s: []const u8,
     f.message = try own(arena, if (a.message) |m| clip(m) else null);
     f.duration_s = a.duration_s orelse v.duration_s;
     if (a.error_line) |l| f.@"error" = try errorLine(arena, text, l);
+    if (cause_line) |slot| {
+        const full: ?[]const u8 = if (a.error_line) |l| l.text else null;
+        slot.* = try own(arena, try causeLine(arena, full));
+    }
     return f;
 }
 
@@ -1039,9 +1072,13 @@ fn targetsIn(gpa: Allocator, arena: Allocator, run: fsx.fd_t, run_s: []const u8)
 /// A run's directory of builds `t`, the run's own when `t` is empty, with
 /// its path; null, with a message, when it cannot be opened.
 fn openBuilds(arena: Allocator, run: fsx.fd_t, run_s: []const u8, t: []const u8) Allocator.Error!?struct { fsx.fd_t, []const u8 } {
+    return openBuildsWarned(arena, run, run_s, t, .{});
+}
+
+fn openBuildsWarned(arena: Allocator, run: fsx.fd_t, run_s: []const u8, t: []const u8, warnings: Warnings) Allocator.Error!?struct { fsx.fd_t, []const u8 } {
     const dir_s = if (t.len == 0) run_s else try std.fs.path.join(arena, &.{ run_s, t });
     const dir = fsx.openDir(run, if (t.len == 0) "." else t, false) catch |err| {
-        warn("cannot open {s}: {t}", .{ dir_s, err });
+        warnings.warn("cannot open {s}: {t}", .{ dir_s, err });
         return null;
     };
     return .{ dir, dir_s };
@@ -1128,23 +1165,30 @@ const why_help =
 ;
 
 const history_help =
-    \\eb-keep-logs history PACKAGE [--target TARGET] [--since DATE] [--until DATE] [--failed] [--root ROOT] [--json]
+    \\eb-keep-logs history PACKAGE [--target TARGET] [--since DATE] [--until DATE] [--failed] [--slowest N] [--root ROOT] [--json]
     \\
     \\PACKAGE is the easyconfig's name without .eb, or NAME/VERSION.
     \\--root defaults to the current directory. A run is a directory named YYYYMMDD_HHMMSS.
     \\--target reads only that directory of each run. --since and --until bound
-    \\runs by date. --failed lists only failed builds. --json prints one document.
+    \\runs by date. --failed lists only failed builds. --slowest N lists at most
+    \\N builds that recorded a duration, slowest first. Equal durations keep the
+    \\older kept build first. --json prints one document, that listing when
+    \\--slowest is set.
     \\
 ;
 
 const failures_help =
-    \\eb-keep-logs failures [--package PACKAGE] [--target TARGET] [--since DATE] [--until DATE] [--root ROOT] [--json]
+    \\eb-keep-logs failures [--package PACKAGE] [--target TARGET] [--since DATE] [--until DATE] [--root ROOT] [--causes | --unresolved] [--json]
     \\
     \\List failed builds across runs under --root, oldest run first.
-    \\--package takes an easyconfig name without .eb, a prefix up to a dash,
-    \\or NAME/VERSION. --since and --until take YYYY-MM-DD, YYYYMMDD, or
-    \\YYYYMMDD_HHMMSS. --root defaults to the current directory. --json prints
-    \\one document.
+    \\--causes groups those builds by the EasyBuild step and the error line,
+    \\most frequent first. --package takes an easyconfig name without .eb, a
+    \\prefix up to a dash, or NAME/VERSION. --since and --until take
+    \\YYYY-MM-DD, YYYYMMDD, or YYYYMMDD_HHMMSS. --root defaults to the current
+    \\directory. --json prints one document, the grouping when --causes is set.
+    \\--unresolved lists the latest failed build of each NAME and target when
+    \\no later build of that NAME and target succeeded. A later build with an
+    \\unknown outcome leaves that failure open.
     \\
 ;
 
@@ -1268,6 +1312,7 @@ const date_missing: []const cli_parse.Missing = &.{
 
 const history_missing: []const cli_parse.Missing = date_missing ++ [_]cli_parse.Missing{
     .{ .name = "PACKAGE", .msg = "history needs PACKAGE: the easyconfig name without .eb, or NAME/VERSION" },
+    .{ .name = "slowest", .msg = "--slowest needs a count" },
 };
 
 const why_cli = cli_parse.make(.{
@@ -1304,6 +1349,7 @@ const history_cli = cli_parse.make(.{
         cli_parse.filled("until"),
         cli_parse.filled("root"),
         cli_parse.flag("failed"),
+        cli_parse.filled("slowest"),
         cli_parse.flag("json"),
     },
     .positionals = &.{cli_parse.one("PACKAGE", false)},
@@ -1322,6 +1368,8 @@ const failures_cli = cli_parse.make(.{
         cli_parse.filled("since"),
         cli_parse.filled("until"),
         cli_parse.filled("root"),
+        cli_parse.flag("causes"),
+        cli_parse.flag("unresolved"),
         cli_parse.flag("json"),
     },
 });
@@ -1449,18 +1497,13 @@ fn writeRow(w: *std.Io.Writer, cells: [5][]const u8, widths: [4]usize) std.Io.Wr
     try w.print("{s}\n", .{cells[4]});
 }
 
-fn writeHistory(w: *std.Io.Writer, r: HistoryReport) std.Io.Writer.Error!void {
-    const total = r.builds.len;
-    try w.print("{s}: {d} build{s} under {s}", .{ r.package, total, plural(total), r.root });
-    if (total > 0) try w.print(": {d} succeeded, {d} failed", .{ r.counts.success, r.counts.failed });
-    if (r.counts.unknown > 0) try w.print(", {d} unknown", .{r.counts.unknown});
-    try w.writeAll("\n");
-    if (total == 0) return;
+fn writeKeptTable(w: *std.Io.Writer, builds: []const Kept) std.Io.Writer.Error!void {
+    if (builds.len == 0) return;
     const header = [5][]const u8{ "RUN", "TARGET", "OUTCOME", "DURATION", "NAME" };
     var widths: [4]usize = undefined;
     for (header[0..4], &widths) |h, *n| n.* = h.len;
     var buf: [24]u8 = undefined;
-    for (r.builds) |b| {
+    for (builds) |b| {
         const target: []const u8 = b.target orelse "-";
         widths[0] = @max(widths[0], b.run.len);
         widths[1] = @max(widths[1], target.len);
@@ -1469,12 +1512,24 @@ fn writeHistory(w: *std.Io.Writer, r: HistoryReport) std.Io.Writer.Error!void {
     }
     try w.writeAll("\n");
     try writeRow(w, header, widths);
-    for (r.builds) |b| try writeRow(w, .{ b.run, b.target orelse "-", @tagName(b.outcome), durationText(&buf, b.duration_s), b.name }, widths);
+    for (builds) |b| try writeRow(w, .{ b.run, b.target orelse "-", @tagName(b.outcome), durationText(&buf, b.duration_s), b.name }, widths);
 }
 
-/// `history PACKAGE [--target TARGET] [--since DATE] [--until DATE] [--failed] [--root ROOT] [--json]`:
-/// print how each build of PACKAGE kept under ROOT went, oldest run first. Returns 0
-/// once its arguments are accepted, whatever it could read; a refused
+fn writeHistory(w: *std.Io.Writer, r: HistoryReport) std.Io.Writer.Error!void {
+    const total = r.builds.len;
+    try w.print("{s}: {d} build{s} under {s}", .{ r.package, total, plural(total), r.root });
+    if (total > 0) try w.print(": {d} succeeded, {d} failed", .{ r.counts.success, r.counts.failed });
+    if (r.counts.unknown > 0) try w.print(", {d} unknown", .{r.counts.unknown});
+    try w.writeAll("\n");
+    try writeKeptTable(w, r.builds);
+}
+
+/// `history PACKAGE [--target TARGET] [--since DATE] [--until DATE] [--failed] [--slowest N] [--root ROOT] [--json]`:
+/// print how each build of PACKAGE kept under ROOT went, oldest run first.
+/// `--slowest N` lists at most N of those builds that recorded a duration, slowest first.
+/// Equal durations keep the older kept build first.
+/// The command only reads.
+/// Returns 0 once its arguments are accepted, whatever it could read; a refused
 /// invocation exits 2.
 pub fn cmdHistory(gpa: Allocator, args: []const [:0]const u8) u8 {
     var parsed = switch (history_cli.takeOrHelp(gpa, args)) {
@@ -1487,10 +1542,12 @@ pub fn cmdHistory(gpa: Allocator, args: []const [:0]const u8) u8 {
     const since_raw = parsed.value("since");
     const until_raw = parsed.value("until");
     const failed_only = parsed.seen("failed");
+    const slowest_raw = parsed.value("slowest");
     const root_arg = parsed.value("root");
     const as_json = parsed.seen("json");
     if (package_s.len == 0) die("PACKAGE must not be empty", .{});
     const date_filter = DateFilter.init(since_raw, until_raw);
+    const slowest_n: ?usize = if (slowest_raw) |raw| parseSlowest(raw) else null;
 
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
@@ -1538,6 +1595,18 @@ pub fn cmdHistory(gpa: Allocator, args: []const [:0]const u8) u8 {
             }
         }
     }
+    if (slowest_n) |n| {
+        const picked = slowestBuilds(arena, kept.items, n) catch die(oom, .{});
+        const report: SlowestReport = .{
+            .package = utf8(arena, package_s) catch die(oom, .{}),
+            .root = utf8(arena, root_s) catch die(oom, .{}),
+            .slowest = n,
+            .counts = countsOf(picked),
+            .builds = picked,
+        };
+        emit(gpa, report, as_json, writeSlowest);
+        return 0;
+    }
     const report: HistoryReport = .{
         .package = utf8(arena, package_s) catch die(oom, .{}),
         .root = utf8(arena, root_s) catch die(oom, .{}),
@@ -1546,6 +1615,64 @@ pub fn cmdHistory(gpa: Allocator, args: []const [:0]const u8) u8 {
     };
     emit(gpa, report, as_json, writeHistory);
     return 0;
+}
+
+const DurationRank = struct {
+    duration_s: u64,
+    index: usize,
+};
+
+fn parseSlowest(raw: []const u8) usize {
+    if (!isNumber(raw)) die("--slowest needs a count", .{});
+    return std.fmt.parseInt(usize, raw, 10) catch die("--slowest needs a count", .{});
+}
+
+/// At most `n` builds from `builds` that recorded a duration, slowest first.
+/// A build EasyBuild left without a duration stays out.
+/// Equal durations keep the order `builds` already has.
+fn slowestBuilds(arena: Allocator, builds: []const Kept, n: usize) Allocator.Error![]const Kept {
+    if (n == 0) return try arena.alloc(Kept, 0);
+    var ranked: std.ArrayList(DurationRank) = .empty;
+    defer ranked.deinit(arena);
+    for (builds, 0..) |b, i| {
+        const d = b.duration_s orelse continue;
+        try ranked.append(arena, .{ .duration_s = d, .index = i });
+    }
+    std.mem.sort(DurationRank, ranked.items, {}, struct {
+        fn before(_: void, a: DurationRank, b: DurationRank) bool {
+            if (a.duration_s != b.duration_s) return a.duration_s > b.duration_s;
+            return a.index < b.index;
+        }
+    }.before);
+    const take = @min(n, ranked.items.len);
+    const out = try arena.alloc(Kept, take);
+    for (ranked.items[0..take], 0..) |rank, i| out[i] = builds[rank.index];
+    return out;
+}
+
+fn countsOf(builds: []const Kept) Counts {
+    var counts: Counts = .{};
+    for (builds) |b| counts.add(b.outcome);
+    return counts;
+}
+
+const SlowestReport = struct {
+    schema_version: u32 = schema_version,
+    kind: []const u8 = "history-slowest",
+    package: []const u8,
+    root: []const u8,
+    slowest: usize,
+    counts: Counts,
+    builds: []const Kept,
+};
+
+fn writeSlowest(w: *std.Io.Writer, r: SlowestReport) std.Io.Writer.Error!void {
+    const total = r.builds.len;
+    try w.print("{s}: {d} slowest build{s} under {s}", .{ r.package, total, plural(total), r.root });
+    if (total > 0) try w.print(": {d} succeeded, {d} failed", .{ r.counts.success, r.counts.failed });
+    if (r.counts.unknown > 0) try w.print(", {d} unknown", .{r.counts.unknown});
+    try w.writeAll("\n");
+    try writeKeptTable(w, r.builds);
 }
 
 const FailedRunItem = struct {
@@ -1602,14 +1729,598 @@ fn writeFailures(w: *std.Io.Writer, r: FailuresReport) std.Io.Writer.Error!void 
     }
 }
 
-/// `failures [--package PACKAGE] [--target TARGET] [--since DATE] [--until DATE] [--root ROOT] [--json]`:
-/// list failed builds across runs under ROOT, oldest run first. Returns 0 once
-/// its arguments are accepted, whatever it could read; a refused invocation
+const CauseCount = struct {
+    count: usize,
+    step: ?[]const u8,
+    @"error": ?[]const u8,
+};
+
+const CauseCollect = struct {
+    arena: Allocator,
+    steps: std.ArrayList(?[]const u8) = .empty,
+    lines: std.ArrayList(?[]const u8) = .empty,
+
+    fn add(self: *CauseCollect, step: ?[]const u8, line: ?[]const u8) void {
+        const oom = "out of memory";
+        self.steps.append(self.arena, own(self.arena, step) catch die(oom, .{})) catch die(oom, .{});
+        self.lines.append(self.arena, own(self.arena, line) catch die(oom, .{})) catch die(oom, .{});
+    }
+};
+
+/// EasyBuild's session log starts a line `== YYYY-MM-DD HH:MM:SS,mmm NAME:LINE LEVEL `.
+/// `NAME:LINE` is the logger location.
+fn dropSessionHead(text: []const u8) []const u8 {
+    const mark = "== ";
+    if (!std.mem.startsWith(u8, text, mark)) return text;
+    const rest = text[mark.len..];
+    if (rest.len < 24 or rest[10] != ' ' or rest[23] != ' ') return text;
+    if (!(rest[4] == '-' and rest[7] == '-' and isNumber(rest[0..4]) and isNumber(rest[5..7]) and isNumber(rest[8..10]))) return text;
+    const clock = rest[11..23];
+    if (!(clock[2] == ':' and clock[5] == ':' and clock[8] == ',' and isNumber(clock[0..2]) and isNumber(clock[3..5]) and isNumber(clock[6..8]) and isNumber(clock[9..12]))) return text;
+    const tail = rest[24..];
+    const loc_end = std.mem.findScalar(u8, tail, ' ') orelse return text;
+    if (loc_end == 0 or std.mem.findScalar(u8, tail[0..loc_end], ':') == null) return text;
+    const level_from = loc_end + 1;
+    if (level_from >= tail.len) return text;
+    const level_end = std.mem.findScalarPos(u8, tail, level_from, ' ') orelse return text;
+    if (!isLogLevel(tail[level_from..level_end])) return text;
+    return tail[level_end + 1 ..];
+}
+
+fn isLogLevel(s: []const u8) bool {
+    return std.mem.eql(u8, s, "DEBUG") or std.mem.eql(u8, s, "INFO") or std.mem.eql(u8, s, "WARNING") or std.mem.eql(u8, s, "ERROR") or std.mem.eql(u8, s, "CRITICAL");
+}
+
+/// EasyBuild writes ` (took DURATION)` at the end of a failure line.
+/// A ` (took ` earlier in the line is part of the failure.
+fn dropTook(text: []const u8) []const u8 {
+    const at = std.mem.findLast(u8, text, " (took ") orelse return text;
+    if (!std.mem.endsWith(u8, text, ")")) return text;
+    const dur = text[at..];
+    const mark = "(took ";
+    const rel = std.mem.find(u8, dur, mark) orelse return text;
+    const end = std.mem.findScalarPos(u8, dur, rel + mark.len, ')') orelse return text;
+    if (end + 1 != dur.len) return text;
+    if (tookSeconds(dur) == null) return text;
+    return text[0..at];
+}
+
+/// EasyBuild ends a reported error with ` (at FILE in FUNCTION)`.
+/// `FILE` names a Python file, and `FUNCTION` is the function that reported it.
+fn dropReportAt(text: []const u8) []const u8 {
+    if (!std.mem.endsWith(u8, text, ")")) return text;
+    const at = std.mem.findLast(u8, text, " (at ") orelse return text;
+    const inner = text[at + " (at ".len .. text.len - 1];
+    if (!isReportSite(inner)) return text;
+    return text[0..at];
+}
+
+fn isReportSite(inner: []const u8) bool {
+    const mid = std.mem.find(u8, inner, " in ") orelse return false;
+    const file = inner[0..mid];
+    const func = inner[mid + " in ".len ..];
+    if (file.len == 0 or std.mem.find(u8, file, ".py") == null) return false;
+    if (std.mem.findScalar(u8, file, ' ') != null) return false;
+    return isIdent(func);
+}
+
+fn isIdent(s: []const u8) bool {
+    if (s.len == 0 or !(std.ascii.isAlphabetic(s[0]) or s[0] == '_')) return false;
+    for (s[1..]) |c| if (!(std.ascii.isAlphanumeric(c) or c == '_')) return false;
+    return true;
+}
+
+/// The cause key of an error line, taken from the whole line.
+/// What remains is cut to `line_limit` bytes, so a longer logger location keeps the same key.
+/// The cause key leaves off the session-log time and logger location, a trailing ` (took DURATION)`, and a trailing report site.
+/// The cause key leaves off ANSI colour bytes from EasyBuild's coloured terminal output.
+fn causeLine(arena: Allocator, line: ?[]const u8) Allocator.Error!?[]const u8 {
+    const raw = line orelse return null;
+    var text = try visible(arena, raw);
+    text = dropSessionHead(text);
+    const without_report = dropReportAt(text);
+    const without_took = dropTook(without_report);
+    text = if (without_report.len == text.len) dropReportAt(without_took) else without_took;
+    return clip(text);
+}
+
+fn optEql(a: ?[]const u8, b: ?[]const u8) bool {
+    if (a) |x| {
+        const y = b orelse return false;
+        return std.mem.eql(u8, x, y);
+    }
+    return b == null;
+}
+
+fn optOrder(a: ?[]const u8, b: ?[]const u8) std.math.Order {
+    if (a) |x| {
+        const y = b orelse return .gt;
+        return std.mem.order(u8, x, y);
+    }
+    return if (b == null) .eq else .lt;
+}
+
+fn causeLess(_: void, a: CauseCount, b: CauseCount) bool {
+    if (a.count != b.count) return a.count > b.count;
+    const step = optOrder(a.step, b.step);
+    if (step != .eq) return step == .lt;
+    return optOrder(a.@"error", b.@"error") == .lt;
+}
+
+/// Group failed builds by the EasyBuild step and the error line.
+/// `step_of[i]` and `line_of[i]` are one failed build.
+/// The most frequent cause is first.
+/// Equal counts are ordered by step, then by the error line, and a missing value sorts before text.
+fn groupCauses(arena: Allocator, step_of: []const ?[]const u8, line_of: []const ?[]const u8) Allocator.Error![]CauseCount {
+    std.debug.assert(step_of.len == line_of.len);
+    var items: std.ArrayList(CauseCount) = .empty;
+    for (step_of, line_of) |step, line| {
+        var found = false;
+        for (items.items) |*g| {
+            if (optEql(g.step, step) and optEql(g.@"error", line)) {
+                g.count += 1;
+                found = true;
+                break;
+            }
+        }
+        if (!found) try items.append(arena, .{ .count = 1, .step = step, .@"error" = line });
+    }
+    std.mem.sort(CauseCount, items.items, {}, causeLess);
+    return items.items;
+}
+
+const CausesCounts = struct {
+    failed: usize,
+    causes: usize,
+};
+
+const CausesReport = struct {
+    schema_version: u32 = schema_version,
+    kind: []const u8 = "failure-causes",
+    root: []const u8,
+    package: ?[]const u8,
+    target: ?[]const u8,
+    since: ?[]const u8,
+    until: ?[]const u8,
+    counts: CausesCounts,
+    causes: []const CauseCount,
+};
+
+fn digits(n: usize) usize {
+    var width: usize = 1;
+    var x = n;
+    while (x >= 10) {
+        x /= 10;
+        width += 1;
+    }
+    return width;
+}
+
+fn writeCauses(w: *std.Io.Writer, r: CausesReport) std.Io.Writer.Error!void {
+    const failed = r.counts.failed;
+    const n = r.causes.len;
+    if (failed == 0) {
+        try w.print("{s}: 0 failed builds in 0 causes\n", .{r.root});
+        return;
+    }
+    try w.print("{s}: {d} failed build{s} in {d} cause{s}\n\n", .{ r.root, failed, plural(failed), n, plural(n) });
+    var count_width: usize = "COUNT".len;
+    var step_width: usize = "STEP".len;
+    for (r.causes) |g| {
+        const step_s: []const u8 = g.step orelse "-";
+        count_width = @max(count_width, digits(g.count));
+        step_width = @max(step_width, step_s.len);
+    }
+    try writeAligned(w, "COUNT", count_width, true);
+    try w.writeAll("  ");
+    try writeAligned(w, "STEP", step_width, false);
+    try w.writeAll("  ERROR\n");
+    for (r.causes) |g| {
+        var buf: [24]u8 = undefined;
+        const count_s = std.fmt.bufPrint(&buf, "{d}", .{g.count}) catch unreachable;
+        const step_s: []const u8 = g.step orelse "-";
+        const error_s: []const u8 = g.@"error" orelse "-";
+        try writeAligned(w, count_s, count_width, true);
+        try w.writeAll("  ");
+        try writeAligned(w, step_s, step_width, false);
+        try w.writeAll("  ");
+        try w.writeAll(error_s);
+        try w.writeByte('\n');
+    }
+}
+
+fn writeAligned(w: *std.Io.Writer, text: []const u8, width: usize, right: bool) std.Io.Writer.Error!void {
+    const gap = if (text.len < width) width - text.len else 0;
+    if (right) try writeSpaces(w, gap);
+    try w.writeAll(text);
+    if (!right) try writeSpaces(w, gap);
+}
+
+fn writeSpaces(w: *std.Io.Writer, n: usize) std.Io.Writer.Error!void {
+    var i: usize = 0;
+    while (i < n) : (i += 1) try w.writeByte(' ');
+}
+
+const FailuresScan = struct {
+    gpa: Allocator,
+    root: fsx.fd_t,
+    root_s: []const u8,
+    runs: []const []const u8,
+    package_filter: ?[]const u8,
+    target: ?[]const u8,
+    date_filter: DateFilter,
+    quiet: bool = false,
+    held: usize = 0,
+    causes: ?*CauseCollect = null,
+    unresolved: ?*UnresolvedScan = null,
+
+    fn walk(self: *FailuresScan, sink: anytype) void {
+        const warnings: Warnings = .{ .quiet = self.quiet };
+        const oom = "out of memory";
+        var listing_state = std.heap.ArenaAllocator.init(self.gpa);
+        defer listing_state.deinit();
+        var one_state = std.heap.ArenaAllocator.init(self.gpa);
+        defer one_state.deinit();
+        for (self.runs) |r| {
+            if (!self.date_filter.matches(r)) continue;
+            _ = listing_state.reset(.retain_capacity);
+            const listing = listing_state.allocator();
+            const run_s = std.fs.path.join(listing, &.{ self.root_s, r }) catch die(oom, .{});
+            const run = fsx.openDir(self.root, r, false) catch |err| {
+                warnings.warn("cannot open {s}: {t}", .{ run_s, err });
+                continue;
+            };
+            defer sys.close(run);
+            const targets: []const []const u8 = if (self.target) |tg|
+                (if (isDirAt(run, tg)) listing.dupe([]const u8, &.{tg}) catch die(oom, .{}) else &.{})
+            else
+                targetsIn(self.gpa, listing, run, run_s) catch die(oom, .{});
+            var run_had_failure = false;
+            for (targets) |tg| {
+                const dir, const dir_s = (openBuildsWarned(listing, run, run_s, tg, warnings) catch die(oom, .{})) orelse continue;
+                defer sys.close(dir);
+                const builds = buildsInWarned(self.gpa, listing, dir, dir_s, warnings) catch die(oom, .{});
+                for (builds) |b| {
+                    if (self.package_filter) |pf| if (!isBuildOf(b.name, pf)) continue;
+                    _ = one_state.reset(.retain_capacity);
+                    const one = one_state.allocator();
+                    const v = outcomeOfWarned(self.gpa, one, dir, dir_s, b, warnings) catch die(oom, .{});
+                    if (self.unresolved) |u| u.visit(tg, b.name, v.outcome);
+                    if (v.outcome != .failed) continue;
+                    var cause_text: ?[]const u8 = null;
+                    const f = failureOfWarned(self.gpa, one, dir, dir_s, tg, b, v, warnings, if (self.causes != null) &cause_text else null) catch die(oom, .{});
+                    run_had_failure = true;
+                    if (self.causes) |causes| causes.add(f.step, cause_text);
+                    sink.one(.{
+                        .run = r,
+                        .target = f.target,
+                        .name = f.name,
+                        .package = f.package,
+                        .easyconfig = f.easyconfig,
+                        .step = f.step,
+                        .message = f.message,
+                        .duration_s = f.duration_s,
+                        .log = f.log.?,
+                    });
+                }
+            }
+            if (run_had_failure) sink.runFailed();
+        }
+        self.held = one_state.queryCapacity();
+    }
+};
+
+const MeasureFailures = struct {
+    widths: [4]usize,
+    runs: usize = 0,
+    failed: usize = 0,
+
+    fn one(self: *MeasureFailures, f: FailedRunItem) void {
+        var buf: [24]u8 = undefined;
+        const target_s: []const u8 = f.target orelse "-";
+        const step_s: []const u8 = f.step orelse "-";
+        self.widths[0] = @max(self.widths[0], f.run.len);
+        self.widths[1] = @max(self.widths[1], target_s.len);
+        self.widths[2] = @max(self.widths[2], step_s.len);
+        self.widths[3] = @max(self.widths[3], durationText(&buf, f.duration_s).len);
+        self.failed += 1;
+    }
+
+    fn runFailed(self: *MeasureFailures) void {
+        self.runs += 1;
+    }
+};
+
+const PrintFailures = struct {
+    out: *std.Io.Writer.Allocating,
+    widths: [4]usize,
+    json: bool,
+    wrote: bool = false,
+    keep: ?*std.ArrayList(u8) = null,
+    gpa: Allocator,
+
+    fn flush(self: *PrintFailures) void {
+        const bytes = self.out.written();
+        if (self.keep) |k| {
+            k.appendSlice(self.gpa, bytes) catch die("out of memory", .{});
+        } else if (bytes.len != 0) cli.put(1, bytes);
+        self.out.clearRetainingCapacity();
+    }
+
+    fn one(self: *PrintFailures, f: FailedRunItem) void {
+        const oom = "out of memory";
+        if (self.json) {
+            if (self.wrote) self.out.writer.writeByte(',') catch die(oom, .{});
+            std.json.Stringify.value(f, .{}, &self.out.writer) catch die(oom, .{});
+        } else {
+            var buf: [24]u8 = undefined;
+            writeRow(&self.out.writer, .{ f.run, f.target orelse "-", f.step orelse "-", durationText(&buf, f.duration_s), f.name }, self.widths) catch die(oom, .{});
+        }
+        self.wrote = true;
+        self.flush();
+    }
+
+    fn runFailed(_: *PrintFailures) void {}
+};
+
+/// `failures [--package PACKAGE] [--target TARGET] [--since DATE] [--until DATE] [--root ROOT] [--causes | --unresolved] [--json]`:
+/// list failed builds across runs under ROOT, oldest run first.
+/// `--causes` groups them by the EasyBuild step and the error line, most frequent first, and only reads.
+/// `--unresolved` lists the latest failed build of each NAME and target that no later success of that pair cleared, and only reads.
+/// An unknown outcome leaves that failure open.
+/// Returns 0 once its arguments are accepted, whatever it could read; a refused invocation
 /// exits 2. `-h` and `--help` print what to pass and return 0.
 pub fn cmdFailures(gpa: Allocator, args: []const [:0]const u8) u8 {
+    return emitFailures(gpa, args, null);
+}
+
+fn emitCauses(
+    gpa: Allocator,
+    arena: Allocator,
+    scan: *FailuresScan,
+    root_s: []const u8,
+    package_arg: ?[]const u8,
+    target: ?[]const u8,
+    since_raw: ?[]const u8,
+    until_raw: ?[]const u8,
+    as_json: bool,
+    keep: ?*std.ArrayList(u8),
+) u8 {
+    const oom = "out of memory";
+    var collect: CauseCollect = .{ .arena = arena };
+    scan.causes = &collect;
+    const Ignore = struct {
+        fn one(_: *@This(), _: FailedRunItem) void {}
+        fn runFailed(_: *@This()) void {}
+    };
+    var ignore: Ignore = .{};
+    scan.walk(&ignore);
+    const groups = groupCauses(arena, collect.steps.items, collect.lines.items) catch die(oom, .{});
+    const report: CausesReport = .{
+        .root = utf8(arena, root_s) catch die(oom, .{}),
+        .package = if (package_arg) |pkg| utf8(arena, pkg) catch die(oom, .{}) else null,
+        .target = if (target) |tg| utf8(arena, tg) catch die(oom, .{}) else null,
+        .since = if (since_raw) |since| utf8(arena, since) catch die(oom, .{}) else null,
+        .until = if (until_raw) |until| utf8(arena, until) catch die(oom, .{}) else null,
+        .counts = .{ .failed = collect.steps.items.len, .causes = groups.len },
+        .causes = groups,
+    };
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    const res = if (as_json) writeJson(&out.writer, report) else writeCauses(&out.writer, report);
+    res catch die(oom, .{});
+    const bytes = out.written();
+    if (keep) |k| {
+        k.appendSlice(gpa, bytes) catch die(oom, .{});
+    } else if (bytes.len != 0) cli.put(1, bytes);
+    return 0;
+}
+
+/// The open failure of each NAME and target, as builds are noted oldest run first.
+/// A failed build opens or replaces it, a successful build clears it, and an unknown build leaves it.
+pub const UnresolvedTrack = struct {
+    /// Allocator for the copied names, the maps and the open-failure slots.
+    arena: Allocator,
+    /// The slot of each NAME, under its target.
+    targets: std.StringHashMapUnmanaged(std.StringHashMapUnmanaged(usize)) = .empty,
+    /// For each slot, the position of its open failure.
+    open: std.ArrayList(?usize) = .empty,
+    /// How many builds were noted.
+    seen: usize = 0,
+
+    /// The slot of `name` under `target`, or null when no build of that pair was noted.
+    pub fn find(self: *const UnresolvedTrack, target: []const u8, name: []const u8) ?usize {
+        const names = self.targets.getPtr(target) orelse return null;
+        return names.get(name);
+    }
+
+    /// Note the next build and return the slot of its NAME and target.
+    pub fn note(self: *UnresolvedTrack, target: []const u8, name: []const u8, outcome: Outcome) Allocator.Error!usize {
+        const index = self.seen;
+        const slot = self.find(target, name) orelse try self.add(target, name);
+        self.seen += 1;
+        switch (outcome) {
+            .failed => self.open.items[slot] = index,
+            .success => self.open.items[slot] = null,
+            .unknown => {},
+        }
+        return slot;
+    }
+
+    fn add(self: *UnresolvedTrack, target: []const u8, name: []const u8) Allocator.Error!usize {
+        const slot = self.open.items.len;
+        const owned_name = try self.arena.dupe(u8, name);
+        try self.open.append(self.arena, null);
+        const names = try self.targets.getOrPut(self.arena, target);
+        if (!names.found_existing) {
+            names.key_ptr.* = self.arena.dupe(u8, target) catch |err| {
+                _ = self.targets.remove(target);
+                return err;
+            };
+            names.value_ptr.* = .empty;
+        }
+        try names.value_ptr.put(self.arena, owned_name, slot);
+        return slot;
+    }
+
+    /// The slots that hold an open failure, in the order those failures were noted.
+    fn slots(self: *const UnresolvedTrack, arena: Allocator) Allocator.Error![]usize {
+        var out: std.ArrayList(usize) = .empty;
+        for (self.open.items, 0..) |maybe, slot| {
+            if (maybe != null) try out.append(arena, slot);
+        }
+        std.mem.sort(usize, out.items, self.open.items, struct {
+            fn before(open: []const ?usize, a: usize, b: usize) bool {
+                return open[a].? < open[b].?;
+            }
+        }.before);
+        return out.items;
+    }
+
+    /// The positions of the open failures among the noted builds, in the order they were noted.
+    pub fn rows(self: *const UnresolvedTrack, arena: Allocator) Allocator.Error![]usize {
+        const out = try self.slots(arena);
+        for (out) |*slot| slot.* = self.open.items[slot.*].?;
+        return out;
+    }
+};
+
+/// A failed build copied out of the scratch of one build.
+const HeldFailure = struct {
+    bytes: []u8,
+    item: FailedRunItem,
+
+    fn init(gpa: Allocator, f: FailedRunItem) Allocator.Error!HeldFailure {
+        const parts = [_]?[]const u8{ f.target, f.name, f.package, f.easyconfig, f.step, f.message, f.log };
+        var len: usize = 0;
+        for (parts) |p| {
+            if (p) |s| len += s.len;
+        }
+        const bytes = try gpa.alloc(u8, len);
+        var copies: [parts.len]?[]const u8 = undefined;
+        var at: usize = 0;
+        for (parts, &copies) |p, *c| {
+            c.* = null;
+            if (p) |s| {
+                @memcpy(bytes[at..][0..s.len], s);
+                c.* = bytes[at..][0..s.len];
+                at += s.len;
+            }
+        }
+        return .{ .bytes = bytes, .item = .{
+            .run = f.run,
+            .target = copies[0],
+            .name = copies[1].?,
+            .package = copies[2],
+            .easyconfig = copies[3],
+            .step = copies[4],
+            .message = copies[5],
+            .duration_s = f.duration_s,
+            .log = copies[6].?,
+        } };
+    }
+};
+
+const UnresolvedScan = struct {
+    gpa: Allocator,
+    track: UnresolvedTrack,
+    held: std.ArrayList(?HeldFailure) = .empty,
+    current: usize = 0,
+
+    fn deinit(self: *UnresolvedScan) void {
+        for (self.held.items) |h| if (h) |kept| self.gpa.free(kept.bytes);
+    }
+
+    fn drop(self: *UnresolvedScan, slot: usize) void {
+        if (self.held.items[slot]) |kept| self.gpa.free(kept.bytes);
+        self.held.items[slot] = null;
+    }
+
+    fn visit(self: *UnresolvedScan, target: []const u8, name: []const u8, outcome: Outcome) void {
+        const oom = "out of memory";
+        const slot = self.track.note(target, name, outcome) catch die(oom, .{});
+        if (slot == self.held.items.len) self.held.append(self.track.arena, null) catch die(oom, .{});
+        if (outcome != .unknown) self.drop(slot);
+        self.current = slot;
+    }
+
+    fn one(self: *UnresolvedScan, f: FailedRunItem) void {
+        self.held.items[self.current] = HeldFailure.init(self.gpa, f) catch die("out of memory", .{});
+    }
+
+    fn runFailed(_: *UnresolvedScan) void {}
+
+    /// The open failures in the order those failures were noted.
+    fn list(self: *const UnresolvedScan, arena: Allocator) Allocator.Error![]FailedRunItem {
+        const slots = try self.track.slots(arena);
+        const items = try arena.alloc(FailedRunItem, slots.len);
+        for (slots, items) |slot, *item| item.* = self.held.items[slot].?.item;
+        return items;
+    }
+};
+
+fn writeUnresolved(w: *std.Io.Writer, r: FailuresReport) std.Io.Writer.Error!void {
+    const total = r.failures.len;
+    try w.print("{s}: {d} unresolved failure{s} in {d} run{s}\n", .{ r.root, total, plural(total), r.counts.runs, plural(r.counts.runs) });
+    if (total == 0) return;
+    try w.writeByte('\n');
+    const header = [5][]const u8{ "RUN", "TARGET", "STEP", "DURATION", "NAME" };
+    var measure: MeasureFailures = .{ .widths = .{ header[0].len, header[1].len, header[2].len, header[3].len } };
+    for (r.failures) |f| measure.one(f);
+    try writeRow(w, header, measure.widths);
+    var buf: [24]u8 = undefined;
+    for (r.failures) |f| {
+        try writeRow(w, .{ f.run, f.target orelse "-", f.step orelse "-", durationText(&buf, f.duration_s), f.name }, measure.widths);
+    }
+}
+
+fn emitUnresolved(
+    gpa: Allocator,
+    arena: Allocator,
+    scan: *FailuresScan,
+    root_s: []const u8,
+    package_arg: ?[]const u8,
+    target: ?[]const u8,
+    since_raw: ?[]const u8,
+    until_raw: ?[]const u8,
+    as_json: bool,
+    keep: ?*std.ArrayList(u8),
+) u8 {
+    const oom = "out of memory";
+    var state: UnresolvedScan = .{ .gpa = gpa, .track = .{ .arena = arena } };
+    defer state.deinit();
+    scan.unresolved = &state;
+    scan.walk(&state);
+    const items = state.list(arena) catch die(oom, .{});
+    var runs: usize = 0;
+    for (items, 0..) |f, i| {
+        if (i == 0 or !std.mem.eql(u8, items[i - 1].run, f.run)) runs += 1;
+    }
+    const report: FailuresReport = .{
+        .kind = "failures-unresolved",
+        .root = utf8(arena, root_s) catch die(oom, .{}),
+        .package = if (package_arg) |pkg| utf8(arena, pkg) catch die(oom, .{}) else null,
+        .target = if (target) |tg| utf8(arena, tg) catch die(oom, .{}) else null,
+        .since = if (since_raw) |since| utf8(arena, since) catch die(oom, .{}) else null,
+        .until = if (until_raw) |until| utf8(arena, until) catch die(oom, .{}) else null,
+        .counts = .{ .runs = runs, .failed = items.len },
+        .failures = items,
+    };
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    const res = if (as_json) writeJson(&out.writer, report) else writeUnresolved(&out.writer, report);
+    res catch die(oom, .{});
+    const bytes = out.written();
+    if (keep) |k| {
+        k.appendSlice(gpa, bytes) catch die(oom, .{});
+    } else if (bytes.len != 0) cli.put(1, bytes);
+    return 0;
+}
+
+fn emitFailures(gpa: Allocator, args: []const [:0]const u8, keep: ?*std.ArrayList(u8)) u8 {
     var parsed = switch (failures_cli.takeOrHelp(gpa, args)) {
         .help => return 0,
-        .ok => |p| p,
+        .ok => |parsed_args| parsed_args,
     };
     defer parsed.deinit(gpa);
     const package_arg = parsed.value("package");
@@ -1618,75 +2329,153 @@ pub fn cmdFailures(gpa: Allocator, args: []const [:0]const u8) u8 {
     const until_raw = parsed.value("until");
     const root_arg = parsed.value("root");
     const as_json = parsed.seen("json");
+    const causes = parsed.seen("causes");
+    const unresolved = parsed.seen("unresolved");
+    if (causes and unresolved) die("failures takes --causes or --unresolved, not both", .{});
     const date_filter = DateFilter.init(since_raw, until_raw);
 
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const oom = "out of memory";
-    const package_filter: ?[]const u8 = if (package_arg) |p| normalizePackage(arena, p) catch die(oom, .{}) else null;
+    const package_filter: ?[]const u8 = if (package_arg) |pkg| normalizePackage(arena, pkg) catch die(oom, .{}) else null;
 
     const root_s = root_arg orelse ".";
     const root = fsx.openDir(fsx.cwd, root_s, true) catch die("ROOT {s} is not a directory", .{root_s});
     defer sys.close(root);
-    var failed_runs: usize = 0;
-    var items: std.ArrayList(FailedRunItem) = .empty;
-    const runs = runsIn(gpa, arena, root, root_s) catch die(oom, .{});
-    for (runs) |r| {
-        if (!date_filter.matches(r)) continue;
-        const run_s = std.fs.path.join(arena, &.{ root_s, r }) catch die(oom, .{});
-        const run = fsx.openDir(root, r, false) catch |err| {
-            warn("cannot open {s}: {t}", .{ run_s, err });
-            continue;
-        };
-        defer sys.close(run);
-        const targets: []const []const u8 = if (target) |t|
-            (if (isDirAt(run, t)) arena.dupe([]const u8, &.{t}) catch die(oom, .{}) else &.{})
-        else
-            targetsIn(gpa, arena, run, run_s) catch die(oom, .{});
-        var run_had_failure = false;
-        for (targets) |t| {
-            const dir, const dir_s = (openBuilds(arena, run, run_s, t) catch die(oom, .{})) orelse continue;
-            defer sys.close(dir);
-            const builds = buildsIn(gpa, arena, dir, dir_s) catch die(oom, .{});
-            for (builds) |b| {
-                if (package_filter) |pf| if (!isBuildOf(b.name, pf)) continue;
-                const v = outcomeOf(gpa, arena, dir, dir_s, b) catch die(oom, .{});
-                if (v.outcome != .failed) continue;
-                const f = failureOf(gpa, arena, dir, dir_s, t, b, v) catch die(oom, .{});
-                run_had_failure = true;
-                items.append(arena, .{
-                    .run = r,
-                    .target = f.target,
-                    .name = f.name,
-                    .package = f.package,
-                    .easyconfig = f.easyconfig,
-                    .step = f.step,
-                    .message = f.message,
-                    .duration_s = f.duration_s,
-                    .log = f.log.?,
-                }) catch die(oom, .{});
-            }
-        }
-        if (run_had_failure) failed_runs += 1;
-    }
+    var scan: FailuresScan = .{
+        .gpa = gpa,
+        .root = root,
+        .root_s = root_s,
+        .runs = runsIn(gpa, arena, root, root_s) catch die(oom, .{}),
+        .package_filter = package_filter,
+        .target = target,
+        .date_filter = date_filter,
+    };
+    if (unresolved) return emitUnresolved(gpa, arena, &scan, root_s, package_arg, target, since_raw, until_raw, as_json, keep);
+    if (causes) return emitCauses(gpa, arena, &scan, root_s, package_arg, target, since_raw, until_raw, as_json, keep);
+    const header = [5][]const u8{ "RUN", "TARGET", "STEP", "DURATION", "NAME" };
+    var measure: MeasureFailures = .{ .widths = .{ header[0].len, header[1].len, header[2].len, header[3].len } };
+    scan.walk(&measure);
+    scan.quiet = true;
+
     const report: FailuresReport = .{
         .root = utf8(arena, root_s) catch die(oom, .{}),
-        .package = if (package_arg) |p| utf8(arena, p) catch die(oom, .{}) else null,
-        .target = if (target) |t| utf8(arena, t) catch die(oom, .{}) else null,
-        .since = if (since_raw) |s| utf8(arena, s) catch die(oom, .{}) else null,
-        .until = if (until_raw) |u| utf8(arena, u) catch die(oom, .{}) else null,
+        .package = if (package_arg) |pkg| utf8(arena, pkg) catch die(oom, .{}) else null,
+        .target = if (target) |tg| utf8(arena, tg) catch die(oom, .{}) else null,
+        .since = if (since_raw) |since| utf8(arena, since) catch die(oom, .{}) else null,
+        .until = if (until_raw) |until| utf8(arena, until) catch die(oom, .{}) else null,
         .counts = .{
-            .runs = failed_runs,
-            .failed = items.items.len,
+            .runs = measure.runs,
+            .failed = measure.failed,
         },
-        .failures = items.items,
+        .failures = &.{},
     };
-    emit(gpa, report, as_json, writeFailures);
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    var print: PrintFailures = .{ .out = &out, .widths = measure.widths, .json = as_json, .keep = keep, .gpa = gpa };
+    if (as_json) {
+        writeJson(&out.writer, report) catch die(oom, .{});
+        const written = out.written();
+        const marker = "\"failures\":[";
+        const at = std.mem.lastIndexOf(u8, written, marker) orelse die("failures report has no failures array", .{});
+        if (!std.mem.eql(u8, written[at + marker.len ..], "]}\n")) die("failures report has no failures array", .{});
+        out.shrinkRetainingCapacity(at + marker.len);
+        print.flush();
+        if (measure.failed != 0) scan.walk(&print);
+        out.writer.writeAll("]}\n") catch die(oom, .{});
+        print.flush();
+        return 0;
+    }
+    if (measure.failed == 0) {
+        writeFailures(&out.writer, report) catch die(oom, .{});
+        print.flush();
+        return 0;
+    }
+    out.writer.print("{s}: {d} failed build{s} in {d} run{s}\n\n", .{ report.root, measure.failed, plural(measure.failed), measure.runs, plural(measure.runs) }) catch die(oom, .{});
+    writeRow(&out.writer, header, measure.widths) catch die(oom, .{});
+    print.flush();
+    scan.walk(&print);
     return 0;
 }
 
 const testing = std.testing;
+
+fn keptForRank(duration: ?u64, name: []const u8) Kept {
+    return .{
+        .run = "run",
+        .target = "target",
+        .name = name,
+        .outcome = .success,
+        .duration_s = duration,
+        .log = "log",
+    };
+}
+
+test "slowestBuilds keeps at most n and no omitted build is slower" {
+    const gpa = testing.allocator;
+    const builds = [_]Kept{
+        keptForRank(10, "a"),
+        keptForRank(40, "b"),
+        keptForRank(null, "undated"),
+        keptForRank(40, "d"),
+        keptForRank(25, "e"),
+        keptForRank(5, "f"),
+    };
+    const picked = try slowestBuilds(gpa, &builds, 3);
+    defer gpa.free(picked);
+    try testing.expectEqual(@as(usize, 3), picked.len);
+    try testing.expectEqualStrings("b", picked[0].name);
+    try testing.expectEqualStrings("d", picked[1].name);
+    try testing.expectEqualStrings("e", picked[2].name);
+    const floor = picked[picked.len - 1].duration_s.?;
+    for (builds) |b| {
+        var chosen = false;
+        for (picked) |p| if (std.mem.eql(u8, p.name, b.name)) {
+            chosen = true;
+        };
+        if (chosen) continue;
+        if (b.duration_s) |d| try testing.expect(d <= floor);
+    }
+    const none = try slowestBuilds(gpa, &builds, 0);
+    defer gpa.free(none);
+    try testing.expectEqual(@as(usize, 0), none.len);
+    const timed = try slowestBuilds(gpa, &builds, 9);
+    defer gpa.free(timed);
+    try testing.expectEqual(@as(usize, 5), timed.len);
+    try testing.expectEqualStrings("b", timed[0].name);
+    try testing.expectEqualStrings("d", timed[1].name);
+    try testing.expectEqualStrings("e", timed[2].name);
+    try testing.expectEqualStrings("a", timed[3].name);
+    try testing.expectEqualStrings("f", timed[4].name);
+    const ties = [_]Kept{
+        keptForRank(10, "short"),
+        keptForRank(30, "older"),
+        keptForRank(5, "shorter"),
+        keptForRank(30, "newer"),
+        keptForRank(null, "missing"),
+    };
+    const one = try slowestBuilds(gpa, &ties, 1);
+    defer gpa.free(one);
+    try testing.expectEqualStrings("older", one[0].name);
+    const bound = one[0].duration_s.?;
+    for (ties) |row| {
+        if (std.mem.eql(u8, row.name, one[0].name)) continue;
+        if (row.duration_s) |d| try testing.expect(d <= bound);
+    }
+    const both = try slowestBuilds(gpa, &ties, 8);
+    defer gpa.free(both);
+    try testing.expectEqual(@as(usize, 4), both.len);
+    try testing.expectEqualStrings("older", both[0].name);
+    try testing.expectEqualStrings("newer", both[1].name);
+    try testing.expectEqualStrings("short", both[2].name);
+    try testing.expectEqualStrings("shorter", both[3].name);
+    const zero = try slowestBuilds(gpa, &[_]Kept{ keptForRank(0, "zero"), keptForRank(null, "absent") }, 3);
+    defer gpa.free(zero);
+    try testing.expectEqual(@as(usize, 1), zero.len);
+    try testing.expectEqualStrings("zero", zero[0].name);
+    try testing.expectEqual(@as(u64, 0), zero[0].duration_s.?);
+}
 
 test "isCompilerOrLinkerError: a compiler's error at a source line, a linker's error" {
     for ([_][]const u8{
@@ -2189,4 +2978,660 @@ test "DateFilter matches runs within inclusive bounds" {
     try testing.expect(f.matches("20261117_040615"));
     try testing.expect(f.matches("20261117_041222"));
     try testing.expect(!f.matches("20261117_041223"));
+}
+
+fn plantSession(root: []const u8, run: []const u8, name: []const u8, body: []const u8) !void {
+    var dir_buf: [sys.path_max]u8 = undefined;
+    const dir_s = try std.fmt.bufPrint(&dir_buf, "{s}/{s}/cpu", .{ root, run });
+    try common.atomic.makedirs(dir_s);
+    var file_buf: [sys.path_max]u8 = undefined;
+    const file_s = try std.fmt.bufPrint(&file_buf, "{s}/{s}.failed.ebout.log", .{ dir_s, name });
+    const fd = try sys.openat(fsx.cwd, file_s, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .NOFOLLOW = true }, 0o644);
+    defer sys.close(fd);
+    try sys.writeAll(fd, body);
+}
+
+fn plantFailure(root: []const u8, run: []const u8, name: []const u8, body: []const u8) !void {
+    var dir_buf: [sys.path_max]u8 = undefined;
+    const dir_s = try std.fmt.bufPrint(&dir_buf, "{s}/{s}/cpu", .{ root, run });
+    try common.atomic.makedirs(dir_s);
+    var file_buf: [sys.path_max]u8 = undefined;
+    const file_s = try std.fmt.bufPrint(&file_buf, "{s}/{s}.stdout.log", .{ dir_s, name });
+    const fd = try sys.openat(fsx.cwd, file_s, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .NOFOLLOW = true }, 0o644);
+    defer sys.close(fd);
+    try sys.writeAll(fd, body);
+}
+
+const KeepFailures = struct {
+    arena: Allocator,
+    items: std.ArrayList(FailedRunItem) = .empty,
+    runs: usize = 0,
+
+    fn one(self: *KeepFailures, f: FailedRunItem) void {
+        const a = self.arena;
+        self.items.append(a, .{
+            .run = a.dupe(u8, f.run) catch unreachable,
+            .target = own(a, f.target) catch unreachable,
+            .name = a.dupe(u8, f.name) catch unreachable,
+            .package = own(a, f.package) catch unreachable,
+            .easyconfig = own(a, f.easyconfig) catch unreachable,
+            .step = own(a, f.step) catch unreachable,
+            .message = own(a, f.message) catch unreachable,
+            .duration_s = f.duration_s,
+            .log = a.dupe(u8, f.log) catch unreachable,
+        }) catch unreachable;
+    }
+
+    fn runFailed(self: *KeepFailures) void {
+        self.runs += 1;
+    }
+};
+
+fn expectSameFailures(gpa: Allocator, base: []const u8, args: []const [:0]const u8, as_json: bool, package: ?[]const u8) !void {
+    const root = try fsx.openDir(fsx.cwd, base, true);
+    defer sys.close(root);
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var scan: FailuresScan = .{
+        .gpa = gpa,
+        .root = root,
+        .root_s = base,
+        .runs = try runsIn(gpa, arena, root, base),
+        .package_filter = package,
+        .target = null,
+        .date_filter = .{},
+    };
+    var keep: KeepFailures = .{ .arena = arena };
+    scan.walk(&keep);
+    const report: FailuresReport = .{
+        .root = base,
+        .package = package,
+        .target = null,
+        .since = null,
+        .until = null,
+        .counts = .{ .runs = keep.runs, .failed = keep.items.items.len },
+        .failures = keep.items.items,
+    };
+    var expect: std.Io.Writer.Allocating = .init(gpa);
+    defer expect.deinit();
+    if (as_json) try writeJson(&expect.writer, report) else try writeFailures(&expect.writer, report);
+    var got: std.ArrayList(u8) = .empty;
+    defer got.deinit(gpa);
+    try testing.expectEqual(@as(u8, 0), emitFailures(gpa, args, &got));
+    try testing.expectEqualStrings(expect.written(), got.items);
+}
+
+test "failures text and json match a report that kept the list" {
+    const gpa = testing.allocator;
+    const base = try @import("test_tmpdir.zig").testDir(gpa, "failures-stream");
+    defer gpa.free(base);
+    defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
+    try plantFailure(base, "20260101_000000", "aa", "== FAILED: Installation ended unsuccessfully: short in build step (took 4 secs)\n");
+    try plantFailure(base, "20260101_000001", "longer-name", "== FAILED: Installation ended unsuccessfully: longer message in sanitycheck step (took 2 mins 3 secs)\n");
+    try plantFailure(base, "20260101_000001", "ok-build", "== COMPLETED: Installation ended successfully (took 2 mins 3 secs)\n");
+    try plantFailure(base, "20260101_000002", "other-1.0", "== FAILED: Installation ended unsuccessfully: skipped in fetch step (took 1 sec)\n");
+    const root_z = try gpa.dupeSentinel(u8, base, 0);
+    defer gpa.free(root_z);
+
+    try expectSameFailures(gpa, base, &.{ "--root", root_z }, false, null);
+    try expectSameFailures(gpa, base, &.{ "--root", root_z, "--json" }, true, null);
+    try expectSameFailures(gpa, base, &.{ "--root", root_z, "--package", "longer-name" }, false, "longer-name");
+    try expectSameFailures(gpa, base, &.{ "--root", root_z, "--package", "longer-name", "--json" }, true, "longer-name");
+    try expectSameFailures(gpa, base, &.{ "--root", root_z, "--package", "absent" }, false, "absent");
+    try expectSameFailures(gpa, base, &.{ "--root", root_z, "--package", "absent", "--json" }, true, "absent");
+}
+
+test "failures keeps the scratch of one build" {
+    const gpa = testing.allocator;
+    const base = try @import("test_tmpdir.zig").testDir(gpa, "failures-scratch");
+    defer gpa.free(base);
+    defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
+    var body_buf: [384]u8 = undefined;
+    const prefix = "== FAILED: Installation ended unsuccessfully: ";
+    const suffix = " in build step (took 4 secs)\n";
+    @memcpy(body_buf[0..prefix.len], prefix);
+    @memset(body_buf[prefix.len..][0..300], 'x');
+    @memcpy(body_buf[prefix.len + 300 ..][0..suffix.len], suffix);
+    const body = body_buf[0 .. prefix.len + 300 + suffix.len];
+    var i: usize = 0;
+    while (i < 120) : (i += 1) {
+        var stamp_buf: [15]u8 = undefined;
+        const stamp = try std.fmt.bufPrint(&stamp_buf, "20260101_00{d:0>2}{d:0>2}", .{ i / 60, i % 60 });
+        try plantFailure(base, stamp, "pkg-1.0", body);
+    }
+    const root = try fsx.openDir(fsx.cwd, base, true);
+    defer sys.close(root);
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var scan: FailuresScan = .{
+        .gpa = gpa,
+        .root = root,
+        .root_s = base,
+        .runs = try runsIn(gpa, arena, root, base),
+        .package_filter = null,
+        .target = null,
+        .date_filter = .{},
+    };
+    const Held = struct {
+        fn one(_: *@This(), _: FailedRunItem) void {}
+        fn runFailed(_: *@This()) void {}
+    };
+    var held: Held = .{};
+    scan.walk(&held);
+    try testing.expect(scan.held > 0);
+    try testing.expect(scan.held < 8 * 1024);
+}
+
+fn holdStderr(pipe: *[2]i32) !i32 {
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.pipe2(pipe, .{ .CLOEXEC = true })));
+    const saved = linux.dup(2);
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(saved));
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.dup2(pipe[1], 2)));
+    _ = linux.close(pipe[1]);
+    return @intCast(saved);
+}
+
+fn releaseStderr(saved: i32, pipe: [2]i32, buf: []u8) ![]const u8 {
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.dup2(saved, 2)));
+    _ = linux.close(saved);
+    defer _ = linux.close(pipe[0]);
+    var len: usize = 0;
+    while (len < buf.len) {
+        const rc = linux.read(pipe[0], buf[len..].ptr, buf.len - len);
+        if (linux.errno(rc) != .SUCCESS) return error.TestUnexpectedResult;
+        if (rc == 0) break;
+        len += rc;
+    }
+    return buf[0..len];
+}
+
+test "a quiet failures scan leaves another scan's warnings" {
+    const gpa = testing.allocator;
+    const base = try @import("test_tmpdir.zig").testDir(gpa, "failures-quiet");
+    defer gpa.free(base);
+    defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
+    try plantFailure(base, "20260101_000000", "aa", "== FAILED: Installation ended unsuccessfully: short in build step (took 4 secs)\n");
+    var file_buf: [sys.path_max]u8 = undefined;
+    const bad = try std.fmt.bufPrint(&file_buf, "{s}/20260101_000000/cpu/bb.stdout.log.gz", .{base});
+    const fd = try sys.openat(fsx.cwd, bad, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .NOFOLLOW = true }, 0o644);
+    try sys.writeAll(fd, "not gzip");
+    sys.close(fd);
+
+    const root = try fsx.openDir(fsx.cwd, base, true);
+    defer sys.close(root);
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const runs = try runsIn(gpa, arena, root, base);
+    var quiet_scan: FailuresScan = .{
+        .gpa = gpa,
+        .root = root,
+        .root_s = base,
+        .runs = runs,
+        .package_filter = null,
+        .target = null,
+        .date_filter = .{},
+        .quiet = true,
+    };
+    var loud_scan = quiet_scan;
+    loud_scan.quiet = false;
+    const Held = struct {
+        fn one(_: *@This(), _: FailedRunItem) void {}
+        fn runFailed(_: *@This()) void {}
+    };
+    const Inside = struct {
+        other: *FailuresScan,
+        walked: usize = 0,
+        fn one(self: *@This(), _: FailedRunItem) void {
+            var held: Held = .{};
+            self.other.walk(&held);
+            self.walked += 1;
+        }
+        fn runFailed(_: *@This()) void {}
+    };
+    var inside: Inside = .{ .other = &loud_scan };
+    var pipe: [2]i32 = undefined;
+    var buf: [4096]u8 = undefined;
+
+    const saved = try holdStderr(&pipe);
+    var restored = false;
+    defer if (!restored) {
+        _ = linux.dup2(saved, 2);
+        _ = linux.close(saved);
+    };
+    quiet_scan.walk(&inside);
+    restored = true;
+    const said = try releaseStderr(saved, pipe, &buf);
+    try testing.expect(inside.walked > 0);
+    try testing.expectEqual(inside.walked, std.mem.count(u8, said, "bb.stdout.log.gz: BadGzip"));
+    try testing.expect(quiet_scan.quiet);
+    try testing.expect(!loud_scan.quiet);
+}
+
+test "failures names an unreadable log on the first pass only" {
+    const gpa = testing.allocator;
+    const base = try @import("test_tmpdir.zig").testDir(gpa, "failures-warn-once");
+    defer gpa.free(base);
+    defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
+    try plantFailure(base, "20260101_000000", "aa", "== FAILED: Installation ended unsuccessfully: short in build step (took 4 secs)\n");
+    var file_buf: [sys.path_max]u8 = undefined;
+    const bad = try std.fmt.bufPrint(&file_buf, "{s}/20260101_000000/cpu/bb.stdout.log.gz", .{base});
+    const fd = try sys.openat(fsx.cwd, bad, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .NOFOLLOW = true }, 0o644);
+    try sys.writeAll(fd, "not gzip");
+    sys.close(fd);
+    const root_z = try gpa.dupeSentinel(u8, base, 0);
+    defer gpa.free(root_z);
+    var got: std.ArrayList(u8) = .empty;
+    defer got.deinit(gpa);
+    var pipe: [2]i32 = undefined;
+    var buf: [4096]u8 = undefined;
+
+    const saved = try holdStderr(&pipe);
+    var restored = false;
+    defer if (!restored) {
+        _ = linux.dup2(saved, 2);
+        _ = linux.close(saved);
+    };
+    const code = emitFailures(gpa, &.{ "--root", root_z }, &got);
+    restored = true;
+    const said = try releaseStderr(saved, pipe, &buf);
+    try testing.expectEqual(@as(u8, 0), code);
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, said, "bb.stdout.log.gz: BadGzip"));
+}
+
+test "groupCauses sums to the failed builds, most frequent first" {
+    const gpa = testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const step_of = [_]?[]const u8{ "build", "fetch", "build", null, "build" };
+    const line_of = [_]?[]const u8{ "err a", "err b", "err a", null, "err c" };
+    const groups = try groupCauses(arena, &step_of, &line_of);
+    var sum: usize = 0;
+    for (groups) |g| sum += g.count;
+    try testing.expectEqual(step_of.len, sum);
+    try testing.expectEqual(@as(usize, 4), groups.len);
+    try testing.expectEqual(@as(usize, 2), groups[0].count);
+    try testing.expectEqualStrings("build", groups[0].step.?);
+    try testing.expectEqualStrings("err a", groups[0].@"error".?);
+    try testing.expectEqual(@as(usize, 1), groups[1].count);
+    try testing.expect(groups[1].step == null);
+    try testing.expect(groups[1].@"error" == null);
+    try testing.expectEqualStrings("build", groups[2].step.?);
+    try testing.expectEqualStrings("err c", groups[2].@"error".?);
+    try testing.expectEqualStrings("fetch", groups[3].step.?);
+    try testing.expectEqualStrings("err b", groups[3].@"error".?);
+}
+
+test "failures --causes groups the step and the error line" {
+    const gpa = testing.allocator;
+    const base = try @import("test_tmpdir.zig").testDir(gpa, "failures-causes");
+    defer gpa.free(base);
+    defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
+    const build_err =
+        \\src/hello.c:12: error: expected ';' before '}' token
+        \\== FAILED: Installation ended unsuccessfully: shell command failed in build step (took 4 secs)
+        \\
+    ;
+    const fetch_err =
+        \\== FAILED: Installation ended unsuccessfully: Checksum verification failed in fetch step (took 9 secs)
+        \\
+    ;
+    try plantFailure(base, "20260102_000000", "aa", build_err);
+    try plantFailure(base, "20260102_000001", "bb", build_err);
+    try plantFailure(base, "20260102_000001", "ok-build", "== COMPLETED: Installation ended successfully (took 2 secs)\n");
+    try plantFailure(base, "20260102_000002", "cc", fetch_err);
+    const root_z = try gpa.dupeSentinel(u8, base, 0);
+    defer gpa.free(root_z);
+
+    try expectSameFailures(gpa, base, &.{ "--root", root_z }, false, null);
+    try expectSameFailures(gpa, base, &.{ "--root", root_z, "--json" }, true, null);
+
+    var got: std.ArrayList(u8) = .empty;
+    defer got.deinit(gpa);
+    try testing.expectEqual(@as(u8, 0), emitFailures(gpa, &.{ "--root", root_z, "--causes" }, &got));
+    const text = try std.fmt.allocPrint(gpa,
+        \\{s}: 3 failed builds in 2 causes
+        \\
+        \\COUNT  STEP   ERROR
+        \\    2  build  src/hello.c:12: error: expected ';' before '}}' token
+        \\    1  fetch  == FAILED: Installation ended unsuccessfully: Checksum verification failed in fetch step
+        \\
+    , .{base});
+    defer gpa.free(text);
+    try testing.expectEqualStrings(text, got.items);
+
+    got.clearRetainingCapacity();
+    try testing.expectEqual(@as(u8, 0), emitFailures(gpa, &.{ "--root", root_z, "--causes", "--package", "absent" }, &got));
+    const none = try std.fmt.allocPrint(gpa, "{s}: 0 failed builds in 0 causes\n", .{base});
+    defer gpa.free(none);
+    try testing.expectEqualStrings(none, got.items);
+
+    got.clearRetainingCapacity();
+    try testing.expectEqual(@as(u8, 0), emitFailures(gpa, &.{ "--root", root_z, "--causes", "--json" }, &got));
+    var parsed = try std.json.parseFromSlice(std.json.Value, gpa, got.items, .{});
+    defer parsed.deinit();
+    const doc = parsed.value.object;
+    try testing.expectEqual(@as(i64, 1), doc.get("schema_version").?.integer);
+    try testing.expectEqualStrings("failure-causes", doc.get("kind").?.string);
+    const counts = doc.get("counts").?.object;
+    try testing.expectEqual(@as(i64, 3), counts.get("failed").?.integer);
+    try testing.expectEqual(@as(i64, 2), counts.get("causes").?.integer);
+    const causes = doc.get("causes").?.array;
+    try testing.expectEqual(@as(usize, 2), causes.items.len);
+    var sum: i64 = 0;
+    for (causes.items) |item| sum += item.object.get("count").?.integer;
+    try testing.expectEqual(@as(i64, 3), sum);
+    try testing.expectEqual(@as(i64, 2), causes.items[0].object.get("count").?.integer);
+    try testing.expectEqualStrings("build", causes.items[0].object.get("step").?.string);
+    try testing.expectEqualStrings("src/hello.c:12: error: expected ';' before '}' token", causes.items[0].object.get("error").?.string);
+}
+
+test "failures --causes clips the failure after the log site is left off" {
+    const gpa = testing.allocator;
+    const base = try @import("test_tmpdir.zig").testDir(gpa, "failures-causes-clip");
+    defer gpa.free(base);
+    defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
+    var body: [420]u8 = undefined;
+    @memset(&body, 'Q');
+    const early = try std.fmt.allocPrint(gpa,
+        \\== 2026-11-17 04:09:25,312 easyblock.py:5068 INFO Starting build step
+        \\== 2026-11-17 04:09:25,758 a.py:1 ERROR EasyBuild encountered an error: {s} (at easybuild/framework/easyblock.py:5266 in run_all_steps)
+        \\== 2026-11-17 04:09:25,759 build_log.py:330 INFO FAILED: Installation ended unsuccessfully: shell command 'make' failed with exit code 2 in build step for hello.eb (took 3 mins 6 secs)
+        \\
+    , .{&body});
+    defer gpa.free(early);
+    const later = try std.fmt.allocPrint(gpa,
+        \\== 2026-12-01 01:02:03,004 easyblock.py:5100 INFO Starting build step
+        \\== 2026-12-01 01:02:03,100 build_log.py:24000 ERROR EasyBuild encountered an error: {s} (took 48 secs) (at easybuild/framework/easyblock.py:9 in run_all_steps)
+        \\== 2026-12-01 01:02:03,101 build_log.py:330 INFO FAILED: Installation ended unsuccessfully: shell command 'make' failed with exit code 2 in build step for hello.eb (took 1 day 2 hours)
+        \\
+    , .{&body});
+    defer gpa.free(later);
+    try plantSession(base, "20260102_000000", "aa", early);
+    try plantSession(base, "20260103_010203", "bb", later);
+    const root_z = try gpa.dupeSentinel(u8, base, 0);
+    defer gpa.free(root_z);
+
+    try expectSameFailures(gpa, base, &.{ "--root", root_z }, false, null);
+
+    var got: std.ArrayList(u8) = .empty;
+    defer got.deinit(gpa);
+    try testing.expectEqual(@as(u8, 0), emitFailures(gpa, &.{ "--root", root_z }, &got));
+    try testing.expect(std.mem.indexOf(u8, got.items, "2 failed builds in 2 runs") != null);
+
+    got.clearRetainingCapacity();
+    try testing.expectEqual(@as(u8, 0), emitFailures(gpa, &.{ "--root", root_z, "--causes" }, &got));
+    const full = try std.fmt.allocPrint(gpa, "== 2026-11-17 04:09:25,758 a.py:1 ERROR EasyBuild encountered an error: {s} (at easybuild/framework/easyblock.py:5266 in run_all_steps)", .{&body});
+    defer gpa.free(full);
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const want = (try causeLine(arena_state.allocator(), full)).?;
+    const text = try std.fmt.allocPrint(gpa,
+        \\{s}: 2 failed builds in 1 cause
+        \\
+        \\COUNT  STEP   ERROR
+        \\    2  build  {s}
+        \\
+    , .{ base, want });
+    defer gpa.free(text);
+    try testing.expectEqualStrings(text, got.items);
+}
+
+test "causeLine keeps one failure across time, place and duration" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const early = "== 2026-11-17 04:09:25,758 build_log.py:233 ERROR EasyBuild encountered an error: shell command 'make ...' failed with exit code 2 in build step for hello.eb (at easybuild/framework/easyblock.py:5266 in run_all_steps)";
+    const later = "== 2026-12-01 01:02:03,100 build_log.py:240 ERROR EasyBuild encountered an error: shell command 'make ...' failed with exit code 2 in build step for hello.eb (took 48 secs) (at easybuild/framework/easyblock.py:5300 in run_all_steps)";
+    const outer = "== 2026-12-01 01:02:03,100 build_log.py:240 ERROR EasyBuild encountered an error: shell command 'make ...' failed with exit code 2 in build step for hello.eb (at easybuild/framework/easyblock.py:5300 in run_all_steps) (took 9 secs)";
+    const want = "EasyBuild encountered an error: shell command 'make ...' failed with exit code 2 in build step for hello.eb";
+    try testing.expectEqualStrings(want, (try causeLine(arena, early)).?);
+    try testing.expectEqualStrings(want, (try causeLine(arena, later)).?);
+    try testing.expectEqualStrings(want, (try causeLine(arena, outer)).?);
+    const deps = "== 2026-11-17 04:01:22,080 build_log.py:233 ERROR EasyBuild encountered an error: Missing dependencies: libgreet/1.0 (no easyconfig file or existing module found) (at easybuild/tools/robot.py:352 in raise_error_missing_deps)";
+    try testing.expectEqualStrings("EasyBuild encountered an error: Missing dependencies: libgreet/1.0 (no easyconfig file or existing module found)", (try causeLine(arena, deps)).?);
+    try testing.expectEqualStrings("== FAILED: Installation ended unsuccessfully: Checksum verification failed in fetch step", (try causeLine(arena, "== FAILED: Installation ended unsuccessfully: Checksum verification failed in fetch step (took 9 secs)")).?);
+    try testing.expectEqualStrings("src/hello.c:12: error: expected ';' before '}' token", (try causeLine(arena, "src/hello.c:12: error: expected ';' before '}' token")).?);
+    try testing.expectEqualStrings("note (at home in the log)", (try causeLine(arena, "note (at home in the log)")).?);
+    try testing.expectEqualStrings("note (took 9 secs) (at home in the log)", (try causeLine(arena, "note (took 9 secs) (at home in the log)")).?);
+    try testing.expectEqualStrings("note (took 1 sec) inside the failure", (try causeLine(arena, "note (took 1 sec) inside the failure (took 9 secs)")).?);
+    try testing.expectEqualStrings("note (took 1 sec)", (try causeLine(arena, "note (took 1 sec) (took 9 secs)")).?);
+    try testing.expectEqualStrings("note (took 1 sec) (took 2 secs)", (try causeLine(arena, "note (took 1 sec) (took 2 secs) (took 9 secs)")).?);
+    try testing.expectEqualStrings("note (at easybuild/framework/easyblock.py:1 in run_step)", (try causeLine(arena, "note (at easybuild/framework/easyblock.py:1 in run_step) (at easybuild/framework/easyblock.py:2 in run_all_steps)")).?);
+    try testing.expectEqualStrings("note (took 1 sec)", (try causeLine(arena, "note (took 1 sec) (at easybuild/framework/easyblock.py:1 in run_step) (took 9 secs)")).?);
+    try testing.expectEqualStrings("msg (at a.py:1 in f)", (try causeLine(arena, "msg (at a.py:1 in f) (took 9 secs) (at b.py:2 in g)")).?);
+    try testing.expectEqualStrings("note (at home in the log)", (try causeLine(arena, "note (at home in the log) (at easybuild/framework/easyblock.py:1 in run_step)")).?);
+    try testing.expectEqualStrings("Missing dependencies: libgreet/1.0 (no easyconfig file or existing module found)", (try causeLine(arena, "Missing dependencies: libgreet/1.0 (no easyconfig file or existing module found) (took 12 secs)")).?);
+    try testing.expect((try causeLine(arena, null)) == null);
+    var long: [420]u8 = undefined;
+    @memset(&long, 'Q');
+    const near = try std.fmt.allocPrint(arena, "== 2026-11-17 04:09:25,758 a.py:1 ERROR EasyBuild encountered an error: {s} (at easybuild/framework/easyblock.py:5266 in run_all_steps)", .{&long});
+    const far = try std.fmt.allocPrint(arena, "== 2026-12-01 01:02:03,100 build_log.py:24000 ERROR EasyBuild encountered an error: {s} (took 48 secs) (at easybuild/framework/easyblock.py:9 in run_all_steps)", .{&long});
+    const clipped = (try causeLine(arena, near)).?;
+    try testing.expectEqual(line_limit, clipped.len);
+    try testing.expectEqualStrings(clipped, (try causeLine(arena, far)).?);
+    try testing.expectEqualStrings(want, (try causeLine(arena, "\x1b[31m" ++ early ++ "\x1b[0m")).?);
+    try testing.expectEqualStrings(want, (try causeLine(arena, "\x1b[1;31m" ++ later ++ "\x1b[0m")).?);
+    const coloured = "== FAILED: Installation ended unsuccessfully: shell command failed in build step";
+    try testing.expectEqualStrings(coloured, (try causeLine(arena, "\x1b[31m== FAILED: Installation ended unsuccessfully: shell command failed in build step (took 3 mins 6 secs)\x1b[0m")).?);
+    try testing.expectEqualStrings(coloured, (try causeLine(arena, "\x1b[1;31m== FAILED: Installation ended unsuccessfully: shell command failed in build step (took 48 secs)\x1b[0m")).?);
+}
+
+test "UnresolvedTrack keeps the latest failure of each pair that no later success cleared" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var track: UnresolvedTrack = .{ .arena = arena };
+    const seen = [_]struct { []const u8, []const u8, Outcome }{
+        .{ "cpu", "aa", .failed },
+        .{ "cpu", "bb", .failed },
+        .{ "gpu", "aa", .failed },
+        .{ "cpu", "aa", .failed },
+        .{ "cpu", "bb", .success },
+        .{ "gpu", "aa", .unknown },
+        .{ "", "aa", .failed },
+        .{ "cpu", "cc", .success },
+        .{ "cpu", "cc", .failed },
+    };
+    for (seen) |s| _ = try track.note(s[0], s[1], s[2]);
+    try testing.expectEqualSlices(usize, &.{ 2, 3, 6, 8 }, try track.rows(arena));
+    try testing.expectEqual(@as(?usize, 0), track.find("cpu", "aa"));
+    try testing.expect(track.find("cpu", "zz") == null);
+}
+
+fn plantIn(root: []const u8, run: []const u8, target: []const u8, name: []const u8, body: []const u8) !void {
+    var name_buf: [sys.path_max]u8 = undefined;
+    const file = try std.fmt.bufPrint(&name_buf, "{s}.stdout.log", .{name});
+    try plantNamed(root, run, target, file, body);
+}
+
+fn plantNamed(root: []const u8, run: []const u8, target: []const u8, file: []const u8, body: []const u8) !void {
+    var dir_buf: [sys.path_max]u8 = undefined;
+    const dir_s = if (target.len == 0)
+        try std.fmt.bufPrint(&dir_buf, "{s}/{s}", .{ root, run })
+    else
+        try std.fmt.bufPrint(&dir_buf, "{s}/{s}/{s}", .{ root, run, target });
+    try common.atomic.makedirs(dir_s);
+    var file_buf: [sys.path_max]u8 = undefined;
+    const file_s = try std.fmt.bufPrint(&file_buf, "{s}/{s}", .{ dir_s, file });
+    const fd = try sys.openat(fsx.cwd, file_s, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .NOFOLLOW = true }, 0o644);
+    defer sys.close(fd);
+    try sys.writeAll(fd, body);
+}
+
+fn gzipBody(gpa: Allocator, body: []const u8) ![]u8 {
+    var aw: std.Io.Writer.Allocating = try .initCapacity(gpa, 256);
+    defer aw.deinit();
+    const window = try gpa.alloc(u8, std.compress.flate.max_window_len);
+    defer gpa.free(window);
+    var c = try std.compress.flate.Compress.init(&aw.writer, window, .gzip, .best);
+    try c.writer.writeAll(body);
+    try c.finish();
+    return gpa.dupe(u8, aw.written());
+}
+
+test "failures --unresolved lists each open failure once" {
+    const gpa = testing.allocator;
+    const base = try @import("test_tmpdir.zig").testDir(gpa, "failures-unresolved");
+    defer gpa.free(base);
+    defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
+    const bad = "== FAILED: Installation ended unsuccessfully: short in build step (took 4 secs)\n";
+    const good = "== COMPLETED: Installation ended successfully (took 2 secs)\n";
+    try plantIn(base, "20260101_000000", "cpu", "aa-1.0", bad);
+    try plantIn(base, "20260101_000000", "cpu", "bb-1.0", bad);
+    try plantIn(base, "20260101_000000", "gpu", "aa-1.0", bad);
+    try plantIn(base, "20260102_000000", "cpu", "aa-1.0", bad);
+    try plantIn(base, "20260102_000000", "cpu", "bb-1.0", good);
+    try plantIn(base, "20260103_000000", "gpu", "aa-1.0", "== building\n");
+    try plantIn(base, "20260103_000000", "", "cc-1.0", bad);
+    const root_z = try gpa.dupeSentinel(u8, base, 0);
+    defer gpa.free(root_z);
+
+    try expectSameFailures(gpa, base, &.{ "--root", root_z }, false, null);
+    try expectSameFailures(gpa, base, &.{ "--root", root_z, "--json" }, true, null);
+
+    var got: std.ArrayList(u8) = .empty;
+    defer got.deinit(gpa);
+    try testing.expectEqual(@as(u8, 0), emitFailures(gpa, &.{ "--root", root_z, "--unresolved" }, &got));
+    const text = try std.fmt.allocPrint(gpa,
+        \\{s}: 3 unresolved failures in 3 runs
+        \\
+        \\RUN              TARGET  STEP   DURATION  NAME
+        \\20260101_000000  gpu     build  4s        aa-1.0
+        \\20260102_000000  cpu     build  4s        aa-1.0
+        \\20260103_000000  -       build  4s        cc-1.0
+        \\
+    , .{base});
+    defer gpa.free(text);
+    try testing.expectEqualStrings(text, got.items);
+
+    got.clearRetainingCapacity();
+    try testing.expectEqual(@as(u8, 0), emitFailures(gpa, &.{ "--root", root_z, "--unresolved", "--json", "--until", "2026-01-01", "--target", "cpu" }, &got));
+    var parsed = try std.json.parseFromSlice(std.json.Value, gpa, got.items, .{});
+    defer parsed.deinit();
+    const doc = parsed.value.object;
+    try testing.expectEqualStrings("failures-unresolved", doc.get("kind").?.string);
+    const counts = doc.get("counts").?.object;
+    try testing.expectEqual(@as(i64, 1), counts.get("runs").?.integer);
+    try testing.expectEqual(@as(i64, 2), counts.get("failed").?.integer);
+    const rows = doc.get("failures").?.array.items;
+    try testing.expectEqualStrings("aa-1.0", rows[0].object.get("name").?.string);
+    try testing.expectEqualStrings("bb-1.0", rows[1].object.get("name").?.string);
+
+    got.clearRetainingCapacity();
+    try testing.expectEqual(@as(u8, 0), emitFailures(gpa, &.{ "--root", root_z, "--unresolved", "--package", "bb" }, &got));
+    const none = try std.fmt.allocPrint(gpa, "{s}: 0 unresolved failures in 0 runs\n", .{base});
+    defer gpa.free(none);
+    try testing.expectEqualStrings(none, got.items);
+}
+
+test "failures --unresolved pairs gzip and session logs by NAME and target" {
+    const gpa = testing.allocator;
+    const base = try @import("test_tmpdir.zig").testDir(gpa, "failures-unresolved-logs");
+    defer gpa.free(base);
+    defer fsx.deleteTree(gpa, fsx.cwd, base) catch {};
+    const failed4 = "== FAILED: Installation ended unsuccessfully: short in build step (took 4 secs)\n";
+    const failed9 = "== FAILED: Installation ended unsuccessfully: later in test step (took 9 secs)\n";
+    const good = "== COMPLETED: Installation ended successfully (took 2 secs)\n";
+    const unknown = "== building and installing hello/1.0...\n";
+    const session =
+        \\== 2026-11-17 04:09:25,312 easyblock.py:5068 INFO Starting build step
+        \\== 2026-11-17 04:09:25,759 build_log.py:330 INFO FAILED: Installation ended unsuccessfully: session only in build step (took 11 secs)
+        \\
+    ;
+    const gz4 = try gzipBody(gpa, failed4);
+    defer gpa.free(gz4);
+    const gz9 = try gzipBody(gpa, failed9);
+    defer gpa.free(gz9);
+    const gz_good = try gzipBody(gpa, good);
+    defer gpa.free(gz_good);
+    const gz_unknown = try gzipBody(gpa, unknown);
+    defer gpa.free(gz_unknown);
+    const gz_session = try gzipBody(gpa, session);
+    defer gpa.free(gz_session);
+
+    try plantNamed(base, "20260101_000000", "cpu", "aa-1.0.stdout.log.gz", gz4);
+    try plantNamed(base, "20260102_000000", "cpu", "aa-1.0.stdout.log", failed9);
+    try plantNamed(base, "20260103_000000", "cpu", "aa-1.0.stdout.log.gz", gz_unknown);
+    try plantNamed(base, "20260101_000000", "cpu", "ii-1.0.stdout.log.gz", gz4);
+    try plantNamed(base, "20260102_000000", "cpu", "ii-1.0.stdout.log.gz", gz9);
+    try plantNamed(base, "20260101_000000", "cpu", "ee-1.0.stdout.log", good);
+    try plantNamed(base, "20260102_000000", "cpu", "ee-1.0.stdout.log.gz", gz9);
+    try plantNamed(base, "20260101_000000", "cpu", "bb-1.0.failed.ebout.log", session);
+    try plantNamed(base, "20260102_000000", "cpu", "bb-1.0.stdout.log", good);
+    try plantNamed(base, "20260101_000000", "cpu", "hh-1.0.stdout.log", failed4);
+    try plantNamed(base, "20260102_000000", "cpu", "hh-1.0.stdout.log", good);
+    try plantNamed(base, "20260102_000000", "cpu", "hh-1.0.failed.ebout.log", session);
+    try plantNamed(base, "20260101_000000", "gpu", "aa-1.0.stdout.log", good);
+    try plantNamed(base, "20260101_000000", "", "cc-1.0.failed.ebout.log.gz", gz_session);
+    try plantNamed(base, "20260101_000000", "zen", "gg-1.0.stdout.log", "");
+    try plantNamed(base, "20260101_000000", "zen", "gg-1.0.stdout.log.gz", gz4);
+    try plantNamed(base, "20260103_000000", "zen", "gg-1.0.stdout.log.gz", gz_good);
+    try plantNamed(base, "20260101_000000", "cpu", "ff-1.0.stdout.log", failed4);
+    try plantNamed(base, "20260103_000000", "cpu", "ff-1.0.stdout.log.gz", "not gzip at all");
+
+    const root_z = try gpa.dupeSentinel(u8, base, 0);
+    defer gpa.free(root_z);
+    try expectSameFailures(gpa, base, &.{ "--root", root_z }, false, null);
+
+    var got: std.ArrayList(u8) = .empty;
+    defer got.deinit(gpa);
+    try testing.expectEqual(@as(u8, 0), emitFailures(gpa, &.{ "--root", root_z, "--unresolved" }, &got));
+    const text = try std.fmt.allocPrint(gpa,
+        \\{s}: 5 unresolved failures in 2 runs
+        \\
+        \\RUN              TARGET  STEP   DURATION  NAME
+        \\20260101_000000  -       build  11s       cc-1.0
+        \\20260101_000000  cpu     build  4s        ff-1.0
+        \\20260102_000000  cpu     test   9s        aa-1.0
+        \\20260102_000000  cpu     test   9s        ee-1.0
+        \\20260102_000000  cpu     test   9s        ii-1.0
+        \\
+    , .{base});
+    defer gpa.free(text);
+    try testing.expectEqualStrings(text, got.items);
+
+    got.clearRetainingCapacity();
+    try testing.expectEqual(@as(u8, 0), emitFailures(gpa, &.{ "--root", root_z, "--unresolved", "--json" }, &got));
+    var parsed = try std.json.parseFromSlice(std.json.Value, gpa, got.items, .{});
+    defer parsed.deinit();
+    const rows = parsed.value.object.get("failures").?.array.items;
+    try testing.expectEqual(@as(usize, 5), rows.len);
+    try testing.expect(rows[0].object.get("target").? == .null);
+    try testing.expect(std.mem.endsWith(u8, rows[0].object.get("log").?.string, "/cc-1.0.failed.ebout.log.gz"));
+    try testing.expect(std.mem.endsWith(u8, rows[1].object.get("log").?.string, "/cpu/ff-1.0.stdout.log"));
+    try testing.expect(std.mem.endsWith(u8, rows[2].object.get("log").?.string, "/cpu/aa-1.0.stdout.log"));
+    try testing.expect(std.mem.endsWith(u8, rows[3].object.get("log").?.string, "/cpu/ee-1.0.stdout.log.gz"));
+    try testing.expect(std.mem.endsWith(u8, rows[4].object.get("log").?.string, "/cpu/ii-1.0.stdout.log.gz"));
+    try testing.expectEqualStrings("aa-1.0", rows[2].object.get("name").?.string);
+    try testing.expectEqualStrings("ii-1.0", rows[4].object.get("name").?.string);
+}
+
+const fuzz_corpus = @import("fuzz_corpus.zig");
+
+const fuzz_date_seeds = [_][]const u8{
+    fuzz_corpus.seed("date.txt"),
+    fuzz_corpus.entry(&.{"20260102_030405"}),
+    fuzz_corpus.entry(&.{"20240229"}),
+    fuzz_corpus.seed("empty.bin"),
+};
+
+fn fuzzDateBound(_: void, smith: *std.testing.Smith) anyerror!void {
+    var buf: [64]u8 = undefined;
+    const raw = buf[0..smith.slice(&buf)];
+    const since = parseDateBound(raw, false) catch {
+        try std.testing.expect(!isRunName(raw));
+        return;
+    };
+    const until = try parseDateBound(raw, true);
+    try std.testing.expect(isRunName(&since));
+    try std.testing.expect(std.mem.order(u8, &since, &until) != .gt);
+    try std.testing.expectEqualStrings(since[0..8], until[0..8]);
+}
+
+test "fuzz date bounds" {
+    try std.testing.fuzz({}, fuzzDateBound, .{ .corpus = &fuzz_date_seeds });
 }

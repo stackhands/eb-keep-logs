@@ -1,0 +1,19 @@
+{
+  "challenge_module": "ComparatorChallenges.FailuresPass",
+  "solution_module": "FailuresPass",
+  "theorem_names": [
+    "width_covers_previous",
+    "width_covers_seen",
+    "failed_grows",
+    "count_empty",
+    "count_failed",
+    "count_other"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

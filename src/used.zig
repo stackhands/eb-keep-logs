@@ -706,3 +706,41 @@ test "numeric JSON start_time populates hit.time and scanText frees temporary hi
     try scanText(gpa, &table, "/opt/pkg", "{\"userT\":{\"exec_path\":\"/opt/pkg/bin/x\",\"start_time\":300}}\n");
     try std.testing.expectEqual(@as(usize, 1), table.count());
 }
+
+const fuzz_corpus = @import("fuzz_corpus.zig");
+
+const fuzz_used_seeds = [_][]const u8{
+    fuzz_corpus.entry(&.{ "/opt/pkg", fuzz_corpus.raw("xalt-run.json") }),
+    fuzz_corpus.entry(&.{ "/", fuzz_corpus.raw("xalt-link.json") }),
+    fuzz_corpus.entry(&.{ "/cvmfs", fuzz_corpus.raw("loads-record.txt") }),
+    fuzz_corpus.entry(&.{ fuzz_corpus.raw("utf8-mixed.bin"), fuzz_corpus.raw("xalt-controls.json") }),
+    fuzz_corpus.entry(&.{ "", "" }),
+};
+
+fn fuzzScanText(_: void, smith: *std.testing.Smith) anyerror!void {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var pbuf: [256]u8 = undefined;
+    const prefix = pbuf[0..smith.slice(&pbuf)];
+    var buf: [4096]u8 = undefined;
+    const raw = buf[0..smith.slice(&buf)];
+    var table: Table = .init(a);
+    scanText(a, &table, prefix, raw) catch |err| switch (err) {
+        error.BadJson => return,
+        error.OutOfMemory => return err,
+    };
+    var it = table.iterator();
+    while (it.next()) |kv| {
+        try std.testing.expect(underPrefix(prefix, kv.key_ptr.path));
+        try std.testing.expect(kv.value_ptr.count >= 1);
+    }
+    const body = try formatJson(a, prefix, &table);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(body));
+    const text = try formatText(a, prefix, &table);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(text));
+}
+
+test "fuzz used scanText" {
+    try std.testing.fuzz({}, fuzzScanText, .{ .corpus = &fuzz_used_seeds });
+}

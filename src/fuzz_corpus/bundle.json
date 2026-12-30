@@ -1,0 +1,1 @@
+{"schema_version":1,"kind":"test-bundle","test_id":"t","suite_revision":"r","eessi_target":"zen4","stdout":{"sha256":"9"},"stderr":{"sha256":"2"},"input_hash_sha256":"3","seed":{"sha256":"4"},"modules":[{"name":"A=B","path":"/a"},{"name":"C","path":"/c\nd"}],"scheduler":{"allocation":"nodes=2","binding":"core"},"hardware":{"cpu":"cpu-a","gpu":"gpu-a"}}

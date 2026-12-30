@@ -1,0 +1,15 @@
+{
+  "challenge_module": "ComparatorChallenges.Logs",
+  "solution_module": "FuzzInputs",
+  "theorem_names": [
+    "gzip_member_needs_header",
+    "date_bound_since_before_until"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

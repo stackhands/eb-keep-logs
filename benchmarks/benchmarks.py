@@ -1,10 +1,10 @@
 """Time eb-keep-logs on the inputs its tests and fixtures already use.
 
 why and history read tests/fixtures/build-logs. loads, runs, usage and
-pending use the records from tests/test_loads.sh, tests/test_runs.sh,
-tests/test_usage.sh and tests/test_pending.sh. usage repeats that
-install layout so the scan walks a module tree, and the log parsers
-repeat their record so the read is the work.
+pending use the records from tests/cli/records.zig and
+tests/cli/usage.zig. usage repeats that install layout so the scan walks
+a module tree, and the log parsers repeat their record so the read is
+the work.
 """
 
 import os
@@ -21,10 +21,10 @@ LOAD_COPIES = 4000
 RUN_COPIES = 2000
 USED_COPIES = 2000
 PENDING_COPIES = 2000
-# Extra Name/Version directories in the layout tests/test_usage.sh builds.
+# Extra Name/Version directories in the layout tests/cli/usage.zig builds.
 USAGE_EXTRA = 200
 
-# tests/test_loads.sh
+# tests/cli/records.zig
 LOAD_LOG = """\
 Nov 17 12:00:01 login01 ModuleUsageTracking: user=alice module=GROMACS/2024.1 path=/cvmfs/g.lua host=login01 time=1731840001.250000
 this line is not a record
@@ -33,7 +33,7 @@ user=cara module=GROMACS/2024.1 path=/other.lua host=login01 time=1731840099.5
 user=dana module=GROMACS/2024.1 path=/missing-host.lua time=1
 """
 
-# tests/test_runs.sh
+# tests/cli/records.zig
 RUN_LOG = """\
 {
   "userT": {
@@ -58,7 +58,7 @@ RUN_LOG = """\
 }
 """
 
-# tests/test_pending.sh, the dry-run that still has builds.
+# tests/cli/records.zig, the dry-run that still has builds.
 PENDING_LOG = """\
 == Temporary log file in case of crash /tmp/eb-3lh496ml/easybuild-hxmie76g.log
 Dry run: printing build status of easyconfigs and dependencies
@@ -154,7 +154,7 @@ class KeepLogs:
 
 
 def _usage_tree(root):
-    """The install tree and records from tests/test_usage.sh, plus more packages."""
+    """The install tree and records from tests/cli/usage.zig, plus more packages."""
     software = root / "software"
     modules = root / "modules"
     for module in ("Foo/1.0", "Bar/2.0", "Old/1.0", "Never/3.0"):

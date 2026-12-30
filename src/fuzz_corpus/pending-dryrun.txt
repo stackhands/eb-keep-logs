@@ -1,0 +1,2 @@
+* [ ] /r/hello-2.12.1.eb (module: hello/2.12.1)
+* [x] /r/zlib-1.3.eb (module: zlib/1.3)

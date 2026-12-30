@@ -1,0 +1,44 @@
+#+TITLE: Fuzz the keep-logs inputs
+#+OPTIONS: toc:nil todo:nil num:nil author:nil title:nil
+#+STARTUP: content
+
+* Fuzz the keep-logs inputs
+
+Use this to run the fuzz tests of eb-keep-logs.
+The tests feed arbitrary bytes to the load, run and use record readers.
+They also feed the lifecycle policy, the time zone rules, the build log readers and the dry-run reports.
+The metrics, test bundle and command-line readers have targets of their own.
+=src/fuzz_unresolved_test.zig= checks the rows that =failures --unresolved= chooses.
+Its seed inputs are byte literals in that file.
+Every test that opens a path keeps that open inside its scratch tree.
+
+** Steps
+
+1. Run the bounded fuzz step:
+
+   #+begin_src sh
+   zig build fuzz
+   #+end_src
+
+The step compiles the fuzz tests in =safe= optimization and passes =--fuzz=1000=.
+=-Dfuzz-limit=N= changes that limit, from 1 to 1000000.
+
+2. Run each fuzz test once over its corpus:
+
+   #+begin_src sh
+   zig build test
+   #+end_src
+
+The seed inputs are in =src/fuzz_corpus/=.
+=src/fuzz_corpus.zig= frames each seed for =std.testing.Smith.slice=.
+=staysInside= in =src/fuzz_scratch.zig= refuses a NUL byte and an absolute path.
+It also refuses a =..= that leaves the scratch root and a symbolic link.
+The lifecycle usage and rebuild-set readers refuse by exiting, so each runs in a child process.
+=src/fuzz_corpus/policy-nul.toml= holds the NUL byte in a trailing comment that =parsePolicy= once accepted.
+=src/fuzz_corpus/xalt-controls.json= holds the DEL, C1 and bidi characters that =runs --json= once copied.
+
+3. Check the Lean 4 theorems against their challenge statements:
+
+   #+begin_src sh
+   zig build comparator
+   #+end_src

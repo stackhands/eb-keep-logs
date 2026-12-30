@@ -86,6 +86,21 @@ Use this after a run in which builds failed, to see for each the EasyBuild step 
    =hello= takes every easyconfig whose name starts with =hello-=; =hello-2.12.1-GCCcore-13.3.0= takes that one alone.
    A duration of =-= is one EasyBuild did not print, as when it stopped before building; ask =why= about that run for the reason.
    Pass =--since DATE=, =--until DATE= and =--failed= to limit =history= to failed builds in a date window.
+   Pass =--slowest N= to list at most =N= builds that recorded a duration, slowest first.
+   Equal durations keep the older kept build first.
+
+   #+begin_src bash
+   eb-keep-logs history hello --root ~/build-logs --slowest 3
+   #+end_src
+
+   #+begin_example
+   hello: 3 slowest builds under /home/alice/build-logs: 1 succeeded, 2 failed
+
+   RUN              TARGET          OUTCOME  DURATION  NAME
+   20261117_040615  sapphirerapids  failed   3m06s     hello-2.12.1-GCCcore-14.2.0
+   20261117_041222  sapphirerapids  failed   2m54s     hello-2.12.1-GCCcore-13.3.0
+   20261117_042207  sapphirerapids  success  2m52s     hello-2.12.1-GCCcore-14.2.0
+   #+end_example
 5. List failed builds across runs, filtered by recipe or date:
 
    #+begin_src bash
@@ -107,6 +122,42 @@ Use this after a run in which builds failed, to see for each the EasyBuild step 
    #+end_example
 
    Leave out =--package= to list failures across every recipe in the date range, or pass =--package PACKAGE= to =why= to inspect one recipe within a run.
+   =failures --causes= groups that same selection by the EasyBuild step and the error line, and prints each group with its count, most frequent first.
+   The grouping only reads.
+   The tree in =tests/fixtures/build-logs= is that listing, and =--causes= prints this for it:
+
+   #+begin_src bash
+   eb-keep-logs failures --causes --root tests/fixtures/build-logs
+   #+end_src
+
+   #+begin_example
+   tests/fixtures/build-logs: 8 failed builds in 8 causes
+
+   COUNT  STEP         ERROR
+       1  -            EasyBuild encountered an error: Missing dependencies: libgreet/1.0-GCCcore-14.2.0 (no easyconfig file or existing module found)
+       1  build        hello.c:(.text.startup+0x4a): undefined reference to `site_greeting'
+       1  build        src/hello.c:149:18: error: 'site_greeting' undeclared (first use in this function); did you mean 'mb_greeting'?
+       1  configure    EasyBuild encountered an error: shell command 'configure ...' failed with exit code 77 in configure step for hello-2.12.1-GCCcore-14.2.0.eb
+       1  fetch        EasyBuild encountered an error: Checksum verification for /home/alice/sources/h/hello/hello-2.12.1.tar.gz using cf04af86dc085268c5f4470fbae49b18afbc221b78096aab842d934a76bad0ab failed.
+       1  patch        EasyBuild encountered an error: Couldn't apply patch file /home/alice/corpus/cases/patch/hello-2.12.1_env-greeting.patch. Process exited with code 1: patching file src/hello.c
+       1  sanitycheck  EasyBuild encountered an error: Sanity check failed: no file found at 'lib/libhello.a' in /home/alice/eessi/versions/2025.06/software/linux/x86_64/intel/sapphirerapids/software/hello/2.12.1-GCCcore-13.3.0
+       1  test         EasyBuild encountered an error: shell command 'make ...' failed in test step for hello-2.12.1-GCCcore-14.2.0.eb
+   #+end_example
+   =failures --unresolved= lists the latest failed build of each =NAME= and target that no later success cleared.
+   On that tree every failure was cleared by the run =20261117_042207=.
+   Stopping before that run leaves two open failures:
+
+   #+begin_src bash
+   eb-keep-logs failures --unresolved --root tests/fixtures/build-logs --until 20261117_041222
+   #+end_src
+
+   #+begin_example
+   tests/fixtures/build-logs: 2 unresolved failures in 1 run
+
+   RUN              TARGET          STEP         DURATION  NAME
+   20261117_041222  sapphirerapids  sanitycheck  2m54s     hello-2.12.1-GCCcore-13.3.0
+   20261117_041222  sapphirerapids  test         2m33s     hello-2.12.1-GCCcore-14.2.0
+   #+end_example
 6. To put the reasons in a script's own summary, read the JSON =--json= prints:
 
    #+begin_src bash

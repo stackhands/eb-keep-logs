@@ -1,0 +1,1 @@
+user=alice module=GROMACS/2024.1 path=/cvmfs/eessi/modules/GROMACS/2024.1.lua host=login01 time=1735689600

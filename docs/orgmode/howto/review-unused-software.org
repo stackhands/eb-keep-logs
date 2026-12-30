@@ -58,4 +58,23 @@ It reports candidates; it does not retire or uninstall anything.
    =active.txt= is in the plain =Name/Version= listing format accepted by =eb-stack stack gap --site active.txt=.
    Pass it to =stack gap= with that command's target stack, easyconfig and generation arguments; =usage= deliberately does not reproduce gap classification.
 
+5. Rank the modules with the most recorded hits when the review needs the busy end of the same records.
+
+   #+begin_src bash
+   eb-keep-logs usage \
+     --software /srv/easybuild/software \
+     --modules /srv/easybuild/modules/all \
+     --top 20 \
+     /var/log/xalt/run.json /var/log/lmod/module-usage.log
+   #+end_src
+
+   Each row is =active Name/Version hits=N last=EPOCH=, most hits first.
+   Equal hit counts stay in =Name/Version= order.
+   A module with no hit is left out.
+   Add =--active= when the next step wants one =Name/Version= per line.
+   =--top= with =--unused= is refused.
+   =--since= still decides which records count.
+   The command only reads.
+
 Add =--json= to any invocation when another program needs the counts and newest times as well as the active state.
+With =--top=, that document has kind =usage-top= and =lifecycle= will not accept it as a full usage report.

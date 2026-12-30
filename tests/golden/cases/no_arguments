@@ -89,13 +89,15 @@ otherwise lose, and keep the pipeline's log tree bounded.
       --json
           Print one line of JSON instead, with schema_version 1.
   eb-keep-logs history PACKAGE [--target TARGET] [--since DATE]
-                       [--until DATE] [--failed] [--root ROOT] [--json]
+                       [--until DATE] [--failed] [--slowest N]
+                       [--root ROOT] [--json]
       Say how each kept build of PACKAGE went, oldest run first: success,
       failed or unknown, and how long EasyBuild took, from its output.
-      PACKAGE is an easyconfig's name or its start up to a dash, as hello
-      or hello-2.12.1 for hello-2.12.1-GCCcore-14.2.0, or a module name, as
-      hello/2.12.1; hello also takes hello-world-1.0. Zig build only.
-      PACKAGE and the options come in any order.
+      --slowest N lists at most N builds that recorded a duration,
+      slowest first. PACKAGE is an easyconfig's name or its start up to a
+      dash, as hello or hello-2.12.1 for hello-2.12.1-GCCcore-14.2.0, or a
+      module name, as hello/2.12.1; hello also takes hello-world-1.0. Zig
+      build only. PACKAGE and the options come in any order.
       --target TARGET, --target=TARGET
           Only the builds in each run's directory TARGET. Default: those in
           each run's own directory and in every directory in it.
@@ -107,16 +109,26 @@ otherwise lose, and keep the pipeline's log tree bounded.
           YYYYMMDD_HHMMSS). Default: none.
       --failed
           Only list failed builds.
+      --slowest N, --slowest=N
+          List at most N kept builds of PACKAGE that recorded a duration,
+          slowest first. Equal durations keep the older kept build first.
+          N is a decimal integer from 0 through the largest count.
+          This only reads. Default: list every kept build, oldest run
+          first.
       --root ROOT, --root=ROOT
           The directory that holds the runs. Default: the current
           directory.
       --json
           Print one line of JSON instead, with schema_version 1.
+          With --slowest, that document is the slowest listing.
   eb-keep-logs failures [--package PACKAGE] [--target TARGET]
-                        [--since DATE] [--until DATE] [--root ROOT] [--json]
+                        [--since DATE] [--until DATE] [--root ROOT]
+                        [--causes | --unresolved] [--json]
       List failed builds across runs under --root, oldest run first.
       Each row gives the run, target, failed step, duration and build
-      name. Zig build only. Options come in any order.
+      name. --causes groups those builds by the EasyBuild step and the
+      error line, most frequent first. Zig build only. Options come in
+      any order.
       --package PACKAGE, --package=PACKAGE
           Only failed builds matching PACKAGE (an easyconfig name
           without .eb, a prefix up to a dash, or NAME/VERSION). Default:
@@ -133,8 +145,19 @@ otherwise lose, and keep the pipeline's log tree bounded.
       --root ROOT, --root=ROOT
           The directory that holds the runs. Default: the current
           directory.
+      --causes
+          Group the failed builds by the EasyBuild step and the error
+          line, and print each group with its count, most frequent
+          first. This only reads. Default: list each failed build.
+      --unresolved
+          List the latest failed build of each NAME and target when no
+          later build of that NAME and target succeeded. A later build
+          with an unknown outcome leaves that failure open. This only
+          reads. Default: list each failed build.
       --json
           Print one line of JSON instead, with schema_version 1.
+          With --causes, that document is the grouping.
+          With --unresolved, that document is the unresolved listing.
   eb-keep-logs loads --module NAME [--json] FILE
       Print who loaded NAME, from Lmod's ModuleUsageTracking lines in FILE.
       Each record is user=USER module=NAME path=PATH host=HOST time=TIME,
@@ -171,16 +194,17 @@ otherwise lose, and keep the pipeline's log tree bounded.
           One or more files of concatenated XALT JSON objects and/or Lmod
           ModuleUsageTracking lines. Required.
   eb-keep-logs usage --software DIR --modules DIR [--since EPOCH]
-                     [--unused | --active] [--json] FILE...
+                     [--unused | --active] [--top N] [--json] FILE...
       Compare installed DIR/Name/Version software with XALT and Lmod
       records. XALT paths below the software directory and Lmod module
       loads below the modules directory count as hits. By default, print
       every installed Name/Version with its state, hit count and newest
       time. --unused and --active print only Name/Version lines;
-      --active output is accepted by eb-stack stack gap --site. --since
-      ignores records older than EPOCH and records without a time.
-      --json prints one JSON document with schema_version 1. Zig build
-      only.
+      --active output is accepted by eb-stack stack gap --site. --top N
+      lists at most N installed modules with at least one hit, most hits
+      first. --since ignores records older than EPOCH and records without
+      a time. --json prints one JSON document with schema_version 1.
+      With --top, that document has kind usage-top. Zig build only.
       --software DIR, --software=DIR
           The software install tree, with Name/Version directories.
           Required.
@@ -193,8 +217,17 @@ otherwise lose, and keep the pipeline's log tree bounded.
           List installed Name/Version entries with no hit.
       --active
           List installed Name/Version entries with at least one hit.
+      --top N, --top=N
+          List at most N installed modules with at least one hit, most
+          hits first. Equal hit counts keep Name/Version order. A module
+          with no hit is left out. N is an integer from 1 to 65535.
+          --top with --unused is refused. With --active, each row is one
+          Name/Version line; without it, the row stays active
+          Name/Version hits=N last=EPOCH. --since still chooses which
+          records count. This only reads.
       --json
-          Print one line of JSON instead.
+          Print one line of JSON instead. With --top, the document has
+          kind usage-top, selection top and top.
       FILE
           One or more files of concatenated XALT JSON objects and/or Lmod
           ModuleUsageTracking lines. Required.

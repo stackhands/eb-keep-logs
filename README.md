@@ -48,9 +48,23 @@ zig build -Drelease=true
 zig-out/bin/eb-keep-logs --version
 ```
 
-`zig build test` runs its unit tests, the shell test suites against the
-binary, and `tests/test_cases.sh`, which compares the binary's output on
-fixed invocations with the expected output under `tests/golden/cases`.
+`zig build test` runs its unit tests, the command-line suites against the binary, and `tests/test_cases.sh`.
+`zig build cli` runs the Zig command-line tests under `tests/cli`.
+`zig build fuzz` runs the fuzz tests of the parsers in safe optimization, bounded by `-Dfuzz-limit`.
+`zig build comparator` checks the Lean 4 theorems of `formal/FuzzInputs.lean`, `formal/FailureCauses.lean`, `formal/FailuresPass.lean`, `formal/FailuresQuiet.lean` and `formal/FailuresUnresolved.lean` against `formal/ComparatorChallenges/`.
+`tests/test_cases.sh` compares the binary's output on fixed invocations with the expected output under `tests/golden/cases`.
+
+`zig build formal` checks the Lean 4 proofs and the Temporal Logic of Actions models in `formal/`.
+Install `elan` so that `lean` is on `PATH`.
+`formal/lean-toolchain` pins `leanprover/lean4:v4.34.1`.
+`elan` reads that pin from `formal/`.
+The first Lean run needs the network to fetch that pin.
+Install `java` for the Temporal Logic of Actions model checker.
+From the top of the repository, pass the model checker jar with `-Dtla2tools=/path/to/tla2tools.jar`:
+
+```bash
+zig build formal -Dtla2tools=/path/to/tla2tools.jar
+```
 
 ## Keep a failed build's logs
 
@@ -111,7 +125,16 @@ eb-keep-logs failures --package hello --since 2026-11-17 --root /srv/build-logs
 `why` reads the logs a run kept, as `failed` kept them or `rotate` compressed them, and prints for each failed easyconfig its package and easyconfig, the EasyBuild step it failed in, EasyBuild's message, and the line of its log that shows the error, the first compiler or linker error or else EasyBuild's own error line, with the path, the line number and three lines either side.
 For a failure class, feed the kept log to eb-stack.
 `history` lists each kept build of a package, run by run, with its outcome and how long EasyBuild took, and accepts `--since`, `--until` and `--failed`.
+`history --slowest N` lists at most N kept builds that recorded a duration, slowest first, and only reads.
+Equal durations keep the older kept build first.
+`--target`, `--since`, `--until` and `--failed` choose the builds that ranking sees.
+A count larger than that set lists every build in it that recorded a duration.
 `failures` lists failed builds across runs with their failed EasyBuild step and duration, filtered by `--package`, `--target`, `--since` and `--until`; `why` accepts `--package`, `--since` and `--until` as well.
+`failures --causes` groups those builds by the EasyBuild step and the error line, most frequent first, and only reads.
+The cause key leaves off ANSI colour, a session-log time and logger location, a trailing duration, and where EasyBuild reported the error.
+A duration that is followed by more of the failure stays, and the key is what remains of the full error line, clipped as `why` clips a line.
+`failures --unresolved` lists the latest failed build of each `NAME` and target when no later build of that `NAME` and target succeeded, and only reads.
+A later build with an unknown outcome leaves the failure open.
 `--json` prints any of these as one line of JSON with `schema_version` 1, for a pipeline's run summary.
 All three are in the Zig build only.
 

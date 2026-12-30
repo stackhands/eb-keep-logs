@@ -50,12 +50,16 @@ jobs:
             --build-file "$RUNNER_TEMP/head-src/build.zig" \
             --cache-dir "$RUNNER_TEMP/head-cache"
           asv machine --yes
+          # --quick keeps one sample and sets repeat to 1.
+          # asv-spyglass then skips its statistical test, so one sample whose ratio is above 1.1 fails the comment job.
+          # The default sampler keeps several samples.
+          # A real regression still fails that job.
           EB_KEEP_LOGS_BIN="$RUNNER_TEMP/base/bin/eb-keep-logs" \
-            asv run --quick --no-pull --record-samples \
+            asv run --no-pull --record-samples \
             -E "existing:$(command -v python3)" \
             --set-commit-hash "$BASE_SHA"
           EB_KEEP_LOGS_BIN="$RUNNER_TEMP/head/bin/eb-keep-logs" \
-            asv run --quick --no-pull --record-samples \
+            asv run --no-pull --record-samples \
             -E "existing:$(command -v python3)" \
             --set-commit-hash "$HEAD_SHA"
           printf 'main_sha=%s\npr_sha=%s\n' "$BASE_SHA" "$HEAD_SHA" > results/metadata.txt
@@ -78,6 +82,8 @@ jobs:
         with:
           name: asv-results
           path: results
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - uses: HaoZeke/asv-perch@3910616093eb463672fec90a2011ff71bfdff071 # v1.2.2
         with:

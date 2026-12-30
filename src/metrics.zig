@@ -505,3 +505,32 @@ test "lock retries EINTR while waiting and reports non-contention flock errors" 
     try std.testing.expectError(error.InvalidArgument, lock(opath));
     try std.testing.expectEqual(linux.E.BADF, sys.last_errno);
 }
+
+const fuzz_corpus = @import("fuzz_corpus.zig");
+
+const fuzz_metrics_seeds = [_][]const u8{
+    fuzz_corpus.seed("metrics.prom"),
+    fuzz_corpus.seed("utf8-mixed.bin"),
+    fuzz_corpus.seed("empty.bin"),
+};
+
+fn fuzzMetrics(_: void, smith: *std.testing.Smith) anyerror!void {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var buf: [4096]u8 = undefined;
+    const raw = buf[0..smith.slice(&buf)];
+    const state = parse(a, raw) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => return,
+    };
+    try std.testing.expect(state.last_prune >= 0);
+    const again = try parse(a, try render(a, state));
+    try std.testing.expectEqual(state.logs_kept, again.logs_kept);
+    try std.testing.expectEqual(state.bytes_kept, again.bytes_kept);
+    try std.testing.expectEqual(state.last_prune, again.last_prune);
+}
+
+test "fuzz metrics samples" {
+    try std.testing.fuzz({}, fuzzMetrics, .{ .corpus = &fuzz_metrics_seeds });
+}
