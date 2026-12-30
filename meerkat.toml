@@ -1,0 +1,7 @@
+[version]
+files = [
+  "README.md",
+  "docs/orgmode/howto/install.org",
+  "docs/orgmode/tutorials/keep-a-failed-build-log.org",
+  "src/main.zig",
+]
