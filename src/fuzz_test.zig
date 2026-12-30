@@ -7,5 +7,6 @@ test {
     _ = @import("fuzz_logs_test.zig");
     _ = @import("fuzz_config_test.zig");
     _ = @import("fuzz_unresolved_test.zig");
+    _ = @import("fuzz_corpus_test.zig");
     _ = @import("main.zig");
 }

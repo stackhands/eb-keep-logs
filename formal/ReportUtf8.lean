@@ -4,11 +4,7 @@
   Other controls below 32, and DEL, are replaced by U+FFFD.
 -/
 
-def rewrite (b : Nat) : Nat :=
-  if b = 9 || b = 10 || b = 13 then b
-  else if b < 32 || b = 127 then 65533
-  else if b < 128 then b
-  else 65533
+import ComparatorChallenges.ReportUtf8Model
 
 theorem a_bad_byte_is_replaced :
     rewrite 255 = 65533 := by

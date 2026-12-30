@@ -3,8 +3,7 @@
   A difference is reported after both bundles have been read.
 -/
 
-def report (readA : Bool) (readB : Bool) : Bool :=
-  readA && readB
+import ComparatorChallenges.BundleReadModel
 
 theorem report_needs_both :
     report true false = false := by

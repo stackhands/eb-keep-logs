@@ -1,6 +1,6 @@
 name = "eb_keep_logs_formal"
 version = "0.1.0"
-defaultTargets = ["FuzzInputs", "FailureCauses", "FailuresPass", "FailuresQuiet", "FailuresUnresolved", "ComparatorChallenges"]
+defaultTargets = ["FuzzInputs", "FailureCauses", "FailuresPass", "FailuresQuiet", "FailuresUnresolved", "ReportUtf8", "CauseKey", "BundleRead", "LoadsRecord", "FuzzSeeds", "ComparatorChallenges"]
 
 [[lean_lib]]
 name = "FuzzInputs"
@@ -16,6 +16,21 @@ name = "FailuresQuiet"
 
 [[lean_lib]]
 name = "FailuresUnresolved"
+
+[[lean_lib]]
+name = "ReportUtf8"
+
+[[lean_lib]]
+name = "CauseKey"
+
+[[lean_lib]]
+name = "BundleRead"
+
+[[lean_lib]]
+name = "LoadsRecord"
+
+[[lean_lib]]
+name = "FuzzSeeds"
 
 [[lean_lib]]
 name = "ComparatorChallenges"
