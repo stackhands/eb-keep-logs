@@ -191,7 +191,7 @@ const usage_text =
     \\          With --slowest, that document is the slowest listing.
     \\  eb-keep-logs failures [--package PACKAGE] [--target TARGET]
     \\                        [--since DATE] [--until DATE] [--root ROOT]
-    \\                        [--causes] [--json]
+    \\                        [--causes | --unresolved] [--json]
     \\      List failed builds across runs under --root, oldest run first.
     \\      Each row gives the run, target, failed step, duration and build
     \\      name. --causes groups those builds by the EasyBuild step and the
@@ -217,9 +217,15 @@ const usage_text =
     \\          Group the failed builds by the EasyBuild step and the error
     \\          line, and print each group with its count, most frequent
     \\          first. This only reads. Default: list each failed build.
+    \\      --unresolved
+    \\          List the latest failed build of each NAME and target when no
+    \\          later build of that NAME and target succeeded. A later build
+    \\          with an unknown outcome leaves that failure open. This only
+    \\          reads. Default: list each failed build.
     \\      --json
     \\          Print one line of JSON instead, with schema_version 1.
     \\          With --causes, that document is the grouping.
+    \\          With --unresolved, that document is the unresolved listing.
     \\  eb-keep-logs loads --module NAME [--json] FILE
     \\      Print who loaded NAME, from Lmod's ModuleUsageTracking lines in FILE.
     \\      Each record is user=USER module=NAME path=PATH host=HOST time=TIME,

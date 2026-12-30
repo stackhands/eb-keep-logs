@@ -1,9 +1,21 @@
 name = "eb_keep_logs_formal"
 version = "0.1.0"
-defaultTargets = ["FuzzInputs", "ComparatorChallenges"]
+defaultTargets = ["FuzzInputs", "FailureCauses", "FailuresPass", "FailuresQuiet", "FailuresUnresolved", "ComparatorChallenges"]
 
 [[lean_lib]]
 name = "FuzzInputs"
+
+[[lean_lib]]
+name = "FailureCauses"
+
+[[lean_lib]]
+name = "FailuresPass"
+
+[[lean_lib]]
+name = "FailuresQuiet"
+
+[[lean_lib]]
+name = "FailuresUnresolved"
 
 [[lean_lib]]
 name = "ComparatorChallenges"

@@ -143,6 +143,21 @@ Use this after a run in which builds failed, to see for each the EasyBuild step 
        1  sanitycheck  EasyBuild encountered an error: Sanity check failed: no file found at 'lib/libhello.a' in /home/alice/eessi/versions/2025.06/software/linux/x86_64/intel/sapphirerapids/software/hello/2.12.1-GCCcore-13.3.0
        1  test         EasyBuild encountered an error: shell command 'make ...' failed in test step for hello-2.12.1-GCCcore-14.2.0.eb
    #+end_example
+   =failures --unresolved= lists the latest failed build of each =NAME= and target that no later success cleared.
+   On that tree every failure was cleared by the run =20261117_042207=.
+   Stopping before that run leaves two open failures:
+
+   #+begin_src bash
+   eb-keep-logs failures --unresolved --root tests/fixtures/build-logs --until 20261117_041222
+   #+end_src
+
+   #+begin_example
+   tests/fixtures/build-logs: 2 unresolved failures in 1 run
+
+   RUN              TARGET          STEP         DURATION  NAME
+   20261117_041222  sapphirerapids  sanitycheck  2m54s     hello-2.12.1-GCCcore-13.3.0
+   20261117_041222  sapphirerapids  test         2m33s     hello-2.12.1-GCCcore-14.2.0
+   #+end_example
 6. To put the reasons in a script's own summary, read the JSON =--json= prints:
 
    #+begin_src bash

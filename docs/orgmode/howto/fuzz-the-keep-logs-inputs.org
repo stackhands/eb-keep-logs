@@ -8,6 +8,8 @@ Use this to run the fuzz tests of eb-keep-logs.
 The tests feed arbitrary bytes to the load, run and use record readers.
 They also feed the lifecycle policy, the time zone rules, the build log readers and the dry-run reports.
 The metrics, test bundle and command-line readers have targets of their own.
+=src/fuzz_unresolved_test.zig= checks the rows that =failures --unresolved= chooses.
+Its seed inputs are byte literals in that file.
 Every test that opens a path keeps that open inside its scratch tree.
 
 ** Steps

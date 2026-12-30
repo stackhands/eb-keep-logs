@@ -649,3 +649,47 @@ Each theorem has one `formal/FuzzInputs-broken-*.lean` file.
 `bundle_key_separates_fields` states that `modulesKey` leaves one unescaped `=` on each module line.
 `formal/FuzzInputs.tla` checks `TypeOK` and eight invariants.
 Each of those properties has a `formal/FuzzInputs-broken-*.cfg` config that violates it.
+
+`formal/FailuresUnresolved.lean` covers `UnresolvedTrack`, `UnresolvedScan` and `emitUnresolved` in `src/why.zig`.
+`formal/ComparatorChallenges/FailuresUnresolvedModel.lean` has the definitions that file imports.
+`one_row_per_pair` states that each `NAME` and target has at most one row.
+`no_row_has_a_later_success` states that no row has a later success of its `NAME` and target.
+`row_is_the_latest_failure` states that each row is the latest failure of its `NAME` and target.
+`rows_keep_walk_order` states that the rows follow the order in which the builds were read.
+`every_open_failure_is_listed` states that the rows are every failure that no later failure or success of its pair followed.
+`sample_lists_its_open_failures` states the rows of one fixed history.
+`formal/FailuresUnresolved-broken-pair.lean` keeps an earlier failure beside the later one.
+`formal/FailuresUnresolved-broken-success.lean` ignores a success.
+`formal/FailuresUnresolved-broken-latest.lean` keeps the first failure.
+`formal/FailuresUnresolved-broken-order.lean` reverses the rows.
+`formal/FailuresUnresolved-broken-listed.lean` drops a failure on an unknown outcome.
+`formal/FailuresUnresolved-broken-sample.lean` matches builds by `NAME` alone.
+Lean must reject each of those six files.
+`formal/FailuresUnresolved.tla` covers the same scan.
+`TypeOK` bounds the phase, the builds read, the held failures and the rows.
+`OneRowPerPair` allows at most one held failure for each pair.
+`NoLaterSuccess` refuses a held failure that a later success followed.
+`LatestFailure` asks each held failure to be the latest failure of its pair.
+`EveryOpenListed` asks every open failure to be held.
+`WalkOrder` asks the rows to follow the order in which the builds were read.
+`WritesNothing` asks the scan to write nothing.
+`formal/FailuresUnresolved.cfg` generates 4147 states and finds 2851 distinct states.
+The depth of that search is 6.
+`formal/FailuresUnresolved-broken-pair.cfg` sets `KeepBoth` to true.
+The checker on that config rejects `OneRowPerPair` at depth 3.
+`formal/FailuresUnresolved-broken-success.cfg` sets `IgnoreSuccess` to true.
+The checker on that config rejects `NoLaterSuccess` at depth 3.
+`formal/FailuresUnresolved-broken-latest.cfg` sets `KeepFirst` to true.
+The checker on that config rejects `LatestFailure` at depth 3.
+`formal/FailuresUnresolved-broken-listed.cfg` sets `DropUnknown` to true.
+The checker on that config rejects `EveryOpenListed` at depth 3.
+`formal/FailuresUnresolved-broken-order.cfg` sets `Reverse` to true.
+The checker on that config rejects `WalkOrder` at depth 6.
+`formal/FailuresUnresolved-broken-write.cfg` sets `WriteDuring` to true.
+The checker on that config rejects `WritesNothing` at depth 2.
+`formal/FailuresUnresolved-broken-type.cfg` sets `BadType` to true.
+The checker on that config rejects `TypeOK` at depth 6.
+Every `formal/FailuresUnresolved*.cfg` checks `TypeOK`.
+
+`formal/FailureCauses.lean`, `formal/FailuresPass.lean`, `formal/FailuresQuiet.lean` and `formal/FailuresUnresolved.lean` import their definitions from `formal/ComparatorChallenges/NAMEModel.lean`.
+`formal/ComparatorChallenges/NAME.lean` states the same theorems as `formal/NAME.lean` for `FailureCauses`, `FailuresPass`, `FailuresQuiet` and `FailuresUnresolved`.

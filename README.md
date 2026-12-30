@@ -51,7 +51,7 @@ zig-out/bin/eb-keep-logs --version
 `zig build test` runs its unit tests, the command-line suites against the binary, and `tests/test_cases.sh`.
 `zig build cli` runs the Zig command-line tests under `tests/cli`.
 `zig build fuzz` runs the fuzz tests of the parsers in safe optimization, bounded by `-Dfuzz-limit`.
-`zig build comparator` checks the Lean 4 theorems of `formal/FuzzInputs.lean` against `formal/ComparatorChallenges/`.
+`zig build comparator` checks the Lean 4 theorems of `formal/FuzzInputs.lean`, `formal/FailureCauses.lean`, `formal/FailuresPass.lean`, `formal/FailuresQuiet.lean` and `formal/FailuresUnresolved.lean` against `formal/ComparatorChallenges/`.
 `tests/test_cases.sh` compares the binary's output on fixed invocations with the expected output under `tests/golden/cases`.
 
 `zig build formal` checks the Lean 4 proofs and the Temporal Logic of Actions models in `formal/`.
@@ -133,6 +133,8 @@ A count larger than that set lists every build in it that recorded a duration.
 `failures --causes` groups those builds by the EasyBuild step and the error line, most frequent first, and only reads.
 The cause key leaves off ANSI colour, a session-log time and logger location, a trailing duration, and where EasyBuild reported the error.
 A duration that is followed by more of the failure stays, and the key is what remains of the full error line, clipped as `why` clips a line.
+`failures --unresolved` lists the latest failed build of each `NAME` and target when no later build of that `NAME` and target succeeded, and only reads.
+A later build with an unknown outcome leaves the failure open.
 `--json` prints any of these as one line of JSON with `schema_version` 1, for a pipeline's run summary.
 All three are in the Zig build only.
 

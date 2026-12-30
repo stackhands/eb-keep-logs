@@ -1,8 +1,8 @@
 //! Build the eb-keep-logs binary and define the steps that test it.
 const std = @import("std");
 
-// FuzzInputs imports ComparatorChallenges.Model.
-// lake lean builds that import. Plain lean does not search the package.
+// A file that imports ComparatorChallenges is built with lake lean.
+// Plain lean does not search the package.
 fn addLakeLean(b: *std.Build, step: *std.Build.Step, pin: *std.Build.Step, file: []const u8) void {
     const run = b.addSystemCommand(&.{ "lake", "lean", file });
     run.setCwd(b.path("formal"));
@@ -160,7 +160,7 @@ pub fn build(b: *std.Build) void {
     lean_pin.has_side_effects = true;
     lean_pin.expectExitCode(0);
     formal.dependOn(&lean_pin.step);
-    const lean_good = [_][]const u8{ "FailuresPass.lean", "FailuresQuiet.lean", "FailureCauses.lean", "CauseKey.lean", "HistorySlowest.lean", "OpenLogs.lean", "FollowList.lean", "CliSchema.lean", "CliHarness.lean", "BundleRead.lean", "RebuildSet.lean", "LifecycleGate.lean", "ModulercLine.lean", "LoadsRecord.lean", "RunsMatch.lean", "UsedPrefix.lean", "UsageSince.lean", "UsageNames.lean", "UsageTop.lean", "PendingMark.lean", "ReportUtf8.lean" };
+    const lean_good = [_][]const u8{ "CauseKey.lean", "HistorySlowest.lean", "OpenLogs.lean", "FollowList.lean", "CliSchema.lean", "CliHarness.lean", "BundleRead.lean", "RebuildSet.lean", "LifecycleGate.lean", "ModulercLine.lean", "LoadsRecord.lean", "RunsMatch.lean", "UsedPrefix.lean", "UsageSince.lean", "UsageNames.lean", "UsageTop.lean", "PendingMark.lean", "ReportUtf8.lean" };
     for (lean_good) |file| {
         const run = b.addSystemCommand(&.{ "lean", file });
         run.setCwd(b.path("formal"));
@@ -257,6 +257,12 @@ pub fn build(b: *std.Build) void {
         .{ .file = "FuzzInputs-broken-metrics.lean", .match = null },
         .{ .file = "FuzzInputs-broken-gzip.lean", .match = null },
         .{ .file = "FuzzInputs-broken-date.lean", .match = null },
+        .{ .file = "FailuresUnresolved-broken-pair.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "FailuresUnresolved-broken-success.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "FailuresUnresolved-broken-latest.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "FailuresUnresolved-broken-order.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "FailuresUnresolved-broken-listed.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "FailuresUnresolved-broken-sample.lean", .match = "Tactic `decide` proved that the proposition" },
     };
     for (lean_broken) |item| {
         const run = b.addSystemCommand(&.{ "lean", item.file });
@@ -368,6 +374,14 @@ pub fn build(b: *std.Build) void {
         .{ .model = "formal/FuzzInputs.tla", .cfg = "formal/FuzzInputs-broken-nul.cfg", .meta = ".zig-cache/tlc-fuzz-inputs-nul", .code = 12, .expect = &.{ "Error: Invariant NulTailRefused is violated.", "The depth of the complete state graph search is 3." } },
         .{ .model = "formal/FuzzInputs.tla", .cfg = "formal/FuzzInputs-broken-runs.cfg", .meta = ".zig-cache/tlc-fuzz-inputs-runs", .code = 12, .expect = &.{ "Error: Invariant RunsJsonClean is violated.", "The depth of the complete state graph search is 4." } },
         .{ .model = "formal/FuzzInputs.tla", .cfg = "formal/FuzzInputs-broken-bundle.cfg", .meta = ".zig-cache/tlc-fuzz-inputs-bundle", .code = 12, .expect = &.{ "Error: Invariant BundleKeyOneEq is violated.", "The depth of the complete state graph search is 4." } },
+        .{ .model = "formal/FailuresUnresolved.tla", .cfg = "formal/FailuresUnresolved.cfg", .meta = ".zig-cache/tlc-unresolved", .code = 0, .expect = &.{ "Model checking completed. No error has been found.", "4147 states generated, 2851 distinct states found", "The depth of the complete state graph search is 6." } },
+        .{ .model = "formal/FailuresUnresolved.tla", .cfg = "formal/FailuresUnresolved-broken-pair.cfg", .meta = ".zig-cache/tlc-unresolved-pair", .code = 12, .expect = &.{ "Error: Invariant OneRowPerPair is violated.", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/FailuresUnresolved.tla", .cfg = "formal/FailuresUnresolved-broken-success.cfg", .meta = ".zig-cache/tlc-unresolved-success", .code = 12, .expect = &.{ "Error: Invariant NoLaterSuccess is violated.", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/FailuresUnresolved.tla", .cfg = "formal/FailuresUnresolved-broken-latest.cfg", .meta = ".zig-cache/tlc-unresolved-latest", .code = 12, .expect = &.{ "Error: Invariant LatestFailure is violated.", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/FailuresUnresolved.tla", .cfg = "formal/FailuresUnresolved-broken-listed.cfg", .meta = ".zig-cache/tlc-unresolved-listed", .code = 12, .expect = &.{ "Error: Invariant EveryOpenListed is violated.", "The depth of the complete state graph search is 3." } },
+        .{ .model = "formal/FailuresUnresolved.tla", .cfg = "formal/FailuresUnresolved-broken-order.cfg", .meta = ".zig-cache/tlc-unresolved-order", .code = 12, .expect = &.{ "Error: Invariant WalkOrder is violated.", "The depth of the complete state graph search is 6." } },
+        .{ .model = "formal/FailuresUnresolved.tla", .cfg = "formal/FailuresUnresolved-broken-write.cfg", .meta = ".zig-cache/tlc-unresolved-write", .code = 12, .expect = &.{ "Error: Invariant WritesNothing is violated.", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/FailuresUnresolved.tla", .cfg = "formal/FailuresUnresolved-broken-type.cfg", .meta = ".zig-cache/tlc-unresolved-type", .code = 12, .expect = &.{ "Error: Invariant TypeOK is violated.", "The depth of the complete state graph search is 6." } },
     };
     for (tla_runs) |item| {
         const run = b.addSystemCommand(&.{
@@ -393,7 +407,7 @@ pub fn build(b: *std.Build) void {
         formal.dependOn(&run.step);
     }
 
-    for ([_][]const u8{ "FuzzInputs.lean", "ComparatorChallenges/Model.lean", "ComparatorChallenges/FuzzStep.lean", "ComparatorChallenges/Scratch.lean", "ComparatorChallenges/Records.lean", "ComparatorChallenges/Config.lean", "ComparatorChallenges/Reports.lean", "ComparatorChallenges/Logs.lean" }) |file| {
+    for ([_][]const u8{ "FuzzInputs.lean", "ComparatorChallenges/Model.lean", "ComparatorChallenges/FuzzStep.lean", "ComparatorChallenges/Scratch.lean", "ComparatorChallenges/Records.lean", "ComparatorChallenges/Config.lean", "ComparatorChallenges/Reports.lean", "ComparatorChallenges/Logs.lean", "FailureCauses.lean", "ComparatorChallenges/FailureCausesModel.lean", "ComparatorChallenges/FailureCauses.lean", "FailuresPass.lean", "ComparatorChallenges/FailuresPassModel.lean", "ComparatorChallenges/FailuresPass.lean", "FailuresQuiet.lean", "ComparatorChallenges/FailuresQuietModel.lean", "ComparatorChallenges/FailuresQuiet.lean", "FailuresUnresolved.lean", "ComparatorChallenges/FailuresUnresolvedModel.lean", "ComparatorChallenges/FailuresUnresolved.lean" }) |file| {
         addLakeLean(b, formal, &lean_pin.step, file);
     }
 

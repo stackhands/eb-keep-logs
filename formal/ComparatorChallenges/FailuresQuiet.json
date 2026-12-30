@@ -1,0 +1,16 @@
+{
+  "challenge_module": "ComparatorChallenges.FailuresQuiet",
+  "solution_module": "FailuresQuiet",
+  "theorem_names": [
+    "other_scan_keeps_warnings",
+    "first_scan_keeps_warnings",
+    "scan_names_by_own_quiet"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}
