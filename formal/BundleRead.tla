@@ -57,6 +57,10 @@ Next == ReadA \/ ReadB \/ Report \/ Finish \/ Done
 
 Spec == Init /\ [][Next]_vars
 
+\* A continuously enabled step eventually runs. Safety also holds during stalls.
+Completion == <>(finished /\ reported)
+FairCompletion == WF_vars(Next) => Completion
+
 ReportedAfterBoth == reported => (read_a /\ read_b)
 BothReadsReport == finished => reported
 ====
