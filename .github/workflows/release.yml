@@ -53,8 +53,7 @@ jobs:
       - name: build
         run: |
           zig build -Drelease=true -Dcommit="${GITHUB_SHA::7}" -Dtarget=${{ matrix.arch }}-linux-musl --prefix out
-          ! grep -aq EB_KEEP_LOGS_SYSLOG_CAPTURE out/bin/eb-keep-logs
-          ! grep -aq EB_KEEP_LOGS_CLOCK out/bin/eb-keep-logs
+          bash tools/check-release out/bin/eb-keep-logs
           want="eb-keep-logs ${GITHUB_REF_NAME#v} "
           got=$(out/bin/eb-keep-logs --version)
           case "${got}" in "${want}"*) ;; *) echo "version '${got}' does not match tag ${GITHUB_REF_NAME}"; exit 1 ;; esac

@@ -82,6 +82,6 @@ jobs:
       - run: zig build test --summary all
       - run: |
           zig build -Drelease=true -Dcommit=${{ github.sha }}
-          ! grep -aq EB_KEEP_LOGS_SYSLOG_CAPTURE zig-out/bin/eb-keep-logs
-          ! grep -aq EB_KEEP_LOGS_CLOCK zig-out/bin/eb-keep-logs
+          bash tools/check-release zig-out/bin/eb-keep-logs
+          python3 tests/test_release_controls.py
           zig-out/bin/eb-keep-logs --version
