@@ -2,6 +2,78 @@
 
 <!-- towncrier release notes start -->
 
+## 0.8.0 (2026-12-30)
+
+### Features
+
+- `failures --causes` groups failed builds by the EasyBuild step and the error line.
+  Each group is printed with its count, the most frequent cause first.
+  The cause key leaves off ANSI colour, a session-log time and logger location, a trailing ` (took DURATION)`, and a trailing ` (at FILE in FUNCTION)` that only names where EasyBuild reported the error.
+  A ` (took DURATION)` that is followed by more of the failure stays.
+  What remains of the full error line is clipped as `why` clips a line.
+  `--json` prints that grouping as one document.
+  The command only reads.
+- `failures --unresolved` lists the latest failed build of each `NAME` and target when no later build of that `NAME` and target succeeded.
+  A later build with an unknown outcome leaves the failure open.
+  The same `--package`, `--target`, `--since` and `--until` filters choose which builds it reads.
+  The rows keep the order of `failures`: oldest run first, then target, then `NAME`.
+  `--json` prints that listing as one document with `schema_version` 1.
+  `--unresolved` together with `--causes` is refused.
+  The command only reads.
+- `history --slowest N` lists at most N kept builds of a package that recorded a duration, slowest first, with the duration EasyBuild recorded.
+  Equal durations keep the older kept build first.
+  The same `--target`, `--since`, `--until` and `--failed` filters choose which builds it ranks.
+  A count larger than the builds the filters kept that recorded a duration lists every one of those builds.
+  The command only reads.
+  `--json` prints that listing as one document with `schema_version` 1.
+- `rotate` opens each `.licensed-logs` by name instead of listing its directory after every compressed file.
+  A regular `.licensed-logs` is rewritten.
+  A symbolic link or a directory at that name stays as it was.
+- `usage --top N` lists at most N installed modules with at least one hit, most hits first.
+  Equal hit counts keep the Name/Version order of the full listing.
+  `--since` still chooses which records count, and `--top` with `--unused` is refused.
+  With `--active`, each row is one `Name/Version` line.
+  Without `--active`, each row is `active Name/Version hits=N last=EPOCH`.
+  `--json` prints one document with `kind` `usage-top`, `selection` `top` and `top`.
+  `lifecycle` refuses that document as a usage report.
+  The command only reads.
+  N is an integer from 1 to 65535.
+- `zig build fuzz` runs the fuzz tests of the eb-keep-logs parsers in safe optimization.
+  `-Dfuzz-limit` sets the bound from 1 to 1000000 and defaults to 1000.
+  `zig build comparator` checks the new Lean 4 theorems against `formal/ComparatorChallenges/`.
+  `runs --json` and `lifecycle --json` replace DEL, C1 controls, line separators and bidi overrides with U+FFFD.
+  `parsePolicy` refuses a NUL byte in a comment after a value.
+  A keep glob's `*` matches a module name that itself contains `*`.
+  `test-compare` keeps two module lists apart when a module name or path holds `=`, a line break or NUL.
+
+### Fixes
+
+- `failures` lists each failed build without keeping the whole list.
+  The text report still leads with the count and the same columns.
+  `--json` still prints one document.
+  Each failures scan keeps its own quiet state.
+  Setting one scan quiet leaves the other scan's warnings as they were.
+- `rotate` records a run that a process has open for writing by reading one directory entry at a time.
+  Each run is recorded once.
+  A descriptor whose mode has the owner write bit clear stays out of that list.
+  A process that exits while its descriptor directory is listed ends only that process.
+- `run` empties an existing `NAME.stdout.log` only when the caller owns it and it has one name. Before, a file of another account, or a hard link to one, in a shared log directory was truncated.
+
+### Miscellaneous
+
+- Each broken action model fails at state 2.
+  The quiet model still gives each scan its own quiet state.
+- The failures formal models and the failures helpers no longer carry comments that restate the code.
+- `zig build cli` runs the Zig tests of the report commands under `tests/cli`.
+  The JSON Schema check of those commands is Zig.
+  Lean 4 and Temporal Logic of Actions check the schema check, the harness order and the lifecycle gate.
+  The same two tools check the test-compare read, the rebuild-set write and the modulerc escape.
+  They also check the loads, runs, used, usage, pending and UTF-8 reports.
+- `zig build formal` checks the `failures` listing with Lean 4.
+  The same step checks both Temporal Logic of Actions models.
+  Each Lean check runs in `formal/` after one `lean --version` there.
+
+
 ## 0.7.2 (2026-12-19)
 
 ### Fixes
