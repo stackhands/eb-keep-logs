@@ -825,6 +825,18 @@ ln -s "${work}/precious" "${rlogs}/Link-1.0.stdout.log"
 check "run: a symbolic link at the log is refused" "$?" "2"
 check "run: the link's target is left as it was" "$(cat "${work}/precious")" "precious"
 
+# The file belongs to this account. Its second name still prevents truncation.
+ln "${work}/precious" "${rlogs}/Hard-1.0.stdout.log"
+"${tool}" run --name Hard-1.0 --log-dir "${rlogs}" -- touch "${work}/ran" >/dev/null 2>&1
+check "run: a hard link at the log is refused" "$?" "2"
+check "run: a refused log keeps its bytes" "$(cat "${work}/precious")" "precious"
+check "run: a refused log prevents execution" "$(test ! -e "${work}/ran" && echo yes)" "yes"
+
+echo obsolete > "${rlogs}/Single-1.0.stdout.log"
+"${tool}" run --name Single-1.0 --log-dir "${rlogs}" -- echo new >/dev/null
+check "run: a private log can be reused" "$?" "0"
+check "run: a shorter log replaces its old content" "$(cat "${rlogs}/Single-1.0.stdout.log")" "new"
+
 if command -v python3 >/dev/null 2>&1; then
     TOOL_BIN="${tool}" TEST_OPS_BIN="${TEST_OPS_BIN:-${tool}}" python3 -m unittest "${repo_root}/tests/test_syslog.py" >/dev/null || fails=$((fails + 1))
 fi
