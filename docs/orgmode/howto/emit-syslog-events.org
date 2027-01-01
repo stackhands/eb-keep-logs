@@ -4,8 +4,8 @@
 
 * Emit syslog or journald events for kept and rotated logs
 
-Pipeline steps that call =eb-keep-logs failed= or =eb-keep-logs rotate= write summaries to standard output, which scheduler logs can swallow or rotate away.
-Passing =--syslog= or setting =EB_KEEP_LOGS_SYSLOG= emits a structured RFC 5424 message or native =systemd-journald= record when logs are kept, closed, compressed, or deleted, without ever copying log file contents or license strings into syslog.
+By default, =eb-keep-logs failed= and =eb-keep-logs rotate= write summaries to standard output, which scheduler logs can swallow or rotate away.
+Passing =--syslog= or setting =EB_KEEP_LOGS_SYSLOG= emits a structured =RFC 5424= message or native =systemd-journald= record when logs are kept, closed, compressed, or deleted, without ever copying log file contents or license strings into syslog.
 
 ** Before you start
 
@@ -16,11 +16,11 @@ Passing =--syslog= or setting =EB_KEEP_LOGS_SYSLOG= emits a structured RFC 5424 
 | Target | Transport | Protocol |
 |---|---|---|
 | =journald= | =/run/systemd/journal/socket= | Native =systemd-journald= fields |
-| =syslog= | =/dev/log= | RFC 5424 over Unix datagram or stream |
-| =unix:///path/to/sock= | Explicit Unix socket | RFC 5424 over Unix datagram or stream |
+| =syslog= | =/dev/log= | =RFC 5424= over Unix datagram or stream |
+| =unix:///path/to/sock= | Explicit Unix socket | =RFC 5424= over Unix datagram or stream |
 | =journal+unix:///path/to/sock= | Explicit Unix socket | Native =systemd-journald= fields |
-| =udp://host:port= | UDP | RFC 5424 datagram |
-| =tcp://host:port= | TCP | RFC 5424 with RFC 6587 octet-counting |
+| =udp://host:port= | =UDP= | =RFC 5424= datagram |
+| =tcp://host:port= | =TCP= | =RFC 5424= with =RFC 6587= octet-counting |
 
 ** Emit events from failed and rotate
 
@@ -32,7 +32,7 @@ Passing =--syslog= or setting =EB_KEEP_LOGS_SYSLOG= emits a structured RFC 5424 
    eb-keep-logs rotate /srv/build-logs --compress-after 30 --delete-after 365
    #+end_src
 
-   For RFC 5424 targets, export =EB_KEEP_LOGS_SYSLOG_PEN= to set your site or project IANA Private Enterprise Number in the structured-data identifier (=ebKeepLogs@<PEN>=); when unset or empty, it defaults to =32473=, the IANA documentation PEN (RFC 5398 and RFC 5424 section 6.3.2) reserved as a placeholder until a PEN is assigned.
+   For =RFC 5424= targets, export =EB_KEEP_LOGS_SYSLOG_PEN= to set your site Private Enterprise Number in =ebKeepLogs@<PEN>=. When unset or empty, it defaults to =32473=, the Internet Assigned Numbers Authority documentation placeholder (=RFC 5398= and =RFC 5424= section 6.3.2).
 
 2. Route events in =rsyslog= using the stable =MSGID= values:
 

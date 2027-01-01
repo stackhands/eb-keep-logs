@@ -5,7 +5,7 @@
 * Compare flaky-test evidence bundles across sites
 
 This guide records two test runs as comparable evidence bundles and compares their differing fields.
-It does not decide pass or fail.
+It reports differences only, leaving pass or fail judgment to the caller.
 
 ** 1. Capture one bundle per test run
 

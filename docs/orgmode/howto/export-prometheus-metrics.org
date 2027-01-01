@@ -1,8 +1,8 @@
-#+TITLE: Export metrics to Prometheus
+#+TITLE: Export metrics for the Prometheus textfile collector
 #+OPTIONS: toc:nil todo:nil num:nil author:nil title:nil
 #+STARTUP: content
 
-* Export metrics to Prometheus
+* Export metrics for the =Prometheus= textfile collector
 
 Use the node_exporter textfile collector when =eb-keep-logs= and node_exporter run on the same machine.
 The metrics output is opt-in, so existing commands write no metrics file.
@@ -26,7 +26,7 @@ install -d -o build-account -g node-exporter -m 0750 \
 Replace =build-account= with the account that keeps and rotates the logs, and =node-exporter= with the group of the node_exporter service account.
 The owner can create the sidecar lock and temporary file, rename the temporary file atomically, and remove stale temporary files.
 The service group can traverse and read the directory.
-Do not create an empty =.prom= file: the first command that uses =--metrics-file= creates a complete exposition with mode 0644.
+Leave out any empty =.prom= file: the first command that uses =--metrics-file= creates a complete exposition with mode 0644.
 
 ** Record kept logs
 
@@ -55,12 +55,12 @@ eb-keep-logs rotate /srv/build-logs \
 After rotation completes, =eb_keep_logs_last_prune_timestamp_seconds= is the actual completion Unix timestamp, even when =EB_KEEP_LOGS_NOW= set a different time for run-age calculations.
 The time is chosen while holding the metrics lock, and an older completion never replaces a newer one when rotations finish concurrently.
 The counters remain unchanged.
-A rotation that gives up waiting for its lock does not update the timestamp.
+A rotation that gives up waiting for its lock leaves the timestamp unchanged.
 
 The tool locks a sidecar file, writes a temporary file in the collector directory, and renames it over the metrics file.
 The collector therefore reads either the previous complete exposition or the new one.
 
-** Check the result
+** Check that it worked
 
 Validate the Prometheus text exposition:
 

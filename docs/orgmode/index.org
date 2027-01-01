@@ -1,8 +1,8 @@
-#+TITLE: eb-keep-logs
+#+TITLE: Durable EasyBuild logs with eb-keep-logs
 #+OPTIONS: toc:nil todo:nil num:nil author:nil title:nil
 #+STARTUP: content
 
-* eb-keep-logs
+* Durable EasyBuild logs with eb-keep-logs
 
 #+begin_export rst
 .. raw:: html
@@ -21,7 +21,7 @@
        <span>Meson + child stderr</span>
        <span>0600 .licensed-logs</span>
        <span>In-place safe rotate</span>
-       <span>why · history · usage</span>
+       <span>why &middot; history &middot; usage</span>
      </div>
      <p class="sh-hero-flow">failed eb step  ->  eb-keep-logs failed (0600 + testlog)  ->  why / history / rotate / usage --active</p>
    </div>
@@ -39,7 +39,7 @@ eb-keep-logs rotate /var/log/eb-runs --compress-days 7  # compress and prune wit
 ** Why eb-keep-logs over stock EasyBuild log flags and cron
 
 For the EasyBuild log alone on a single workstation, =eb --tmp-logdir= plus =eb --last-log= is enough.
-On a Slurm build pipeline using node-local scratch and licensed toolchains, stock flags drop crucial failure files and ad-hoc cron rotation races with running jobs.
+Stock flags drop essential failure files on a Slurm pipeline with node-local scratch and licensed toolchains, while ad-hoc cron rotation races with running jobs.
 
 | Problem | Stock EasyBuild (=--tmp-logdir=, =--last-log=) and cron | ~eb-keep-logs~ |
 |---------+---------------------------------------------------------+----------------|
@@ -64,7 +64,7 @@ Read [[file:explanation/vs-stock-easybuild.org][Why eb-keep-logs over stock Easy
 
 ** Documentation map
 
-These pages follow Diátaxis: tutorials for learning, how-to guides for specific tasks, explanation for design and trade-offs, and reference for exact commands, schemas, and APIs.
+These pages follow Diataxis: tutorials for learning, how-to guides for specific tasks, explanation for design and trade-offs, and reference for exact commands, schemas, and APIs.
 
 #+begin_export rst
 .. grid:: 1 1 2 2

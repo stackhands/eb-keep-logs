@@ -9,7 +9,7 @@ The release stays a draft until a person publishes it.
 These sentences describe the previous release:
 
 - `README.md`: what `main` has and the latest release lacks.
-- `docs/orgmode/howto/install.org`: the rows "Release X.Y.Z runs ...".
+- `docs/orgmode/howto/install.org`: the `"Release <version> runs"` rows.
 - `docs/orgmode/reference/cli.org`: the example of `--version`.
 
 ## Before the draft is published
