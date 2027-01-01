@@ -32,13 +32,47 @@ Passing =--syslog= or setting =EB_KEEP_LOGS_SYSLOG= emits a structured =RFC 5424
    eb-keep-logs rotate /srv/build-logs --compress-after 30 --delete-after 365
    #+end_src
 
-   For =RFC 5424= targets, export =EB_KEEP_LOGS_SYSLOG_PEN= to set your site Private Enterprise Number in =ebKeepLogs@<PEN>=. When unset or empty, it defaults to =32473=, the Internet Assigned Numbers Authority documentation placeholder (=RFC 5398= and =RFC 5424= section 6.3.2).
+   Set =EB_KEEP_LOGS_SYSLOG_PEN= to the site's registered Private Enterprise
+   Number for [[https://www.rfc-editor.org/rfc/rfc5424#section-6.3.2][RFC 5424]] targets. The default gives =ebKeepLogs@32473=.
+   [[https://www.rfc-editor.org/rfc/rfc5612][RFC 5612]] reserves that number for examples. Use the native journal
+   when you do not have a number.
 
 2. Route events in =rsyslog= using the stable =MSGID= values:
 
    - =EB_KEEP_FAILED=: one or more files were kept and added to =.licensed-logs= (severity 4, warning).
    - =EB_KEEP_NONE=: the build failed (=STATUS= non-zero), but no EasyBuild log could be kept (severity 4, warning).
    - =EB_ROTATE_DONE=: rotation completed with =compressed= and =deleted= counts (severity 6, info).
+
+** Which attempt kept the file?
+
+A retry can share a job number with the first attempt. Give each attempt
+a private directory and run the command with a version of Bless that
+supports =--export-run-uuid=. The example assumes a fresh =LOGDIR= and a
+readable easyconfig in =RECIPE=.
+
+#+begin_src bash
+umask 077
+mkdir -p "$LOGDIR/eb"
+export EB_KEEP_LOGS_SYSLOG=journald
+bless --export-run-uuid --receipt "$LOGDIR/run.bin" -- \
+  eb-keep-logs run --name Example --log-dir "$LOGDIR" \
+  --tmp-logdir "$LOGDIR/eb" -- eb --tmp-logdir="$LOGDIR/eb" "$RECIPE"
+#+end_src
+
+Look for =BLESS_RUN_UUID= in the journal or =runUuid= in the RFC 5424
+structured data. The default =mmpstrucdata= parser in rsyslog reads the
+latter as =runuuid=. An absent or malformed ID leaves the warning intact.
+Rotation covers several attempts and gets no run ID.
+
+After the command exits, match the ID to =bless.run.id= in the output of
+=bless verify "$LOGDIR/run.bin" --otlp=. Check the receipt against an
+independently trusted digest before relying on it. Anyone who can set the
+environment can supply an ID. A warning tells you what the collector kept.
+Use the command status to decide whether the build succeeded.
+
+Keep the original message local. It can contain a package name and log
+directory. Forward only the fields the recipient needs, such as the ID,
+status and count. A lost warning says nothing about the build outcome.
 
 ** Check that it worked
 
@@ -48,7 +82,9 @@ Query the local journal after running =failed= or =rotate=:
 journalctl -t eb-keep-logs -n 5 -o json-pretty
 #+end_src
 
-A kept failure includes =MSGID=EB_KEEP_FAILED=, =EB_KEEP_NAME=, =EB_KEEP_KEPT=, and =EB_KEEP_LICENSED=.
+For a kept failure, =MSGID= reads =EB_KEEP_FAILED=. Inspect =EB_KEEP_NAME=,
+=EB_KEEP_KEPT= and =EB_KEEP_LICENSED=. The journal reserves =MESSAGE_ID=
+for a different, fixed-width identifier.
 
 ** If it fails
 
