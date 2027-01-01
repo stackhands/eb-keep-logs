@@ -36,10 +36,11 @@ Release v0.7.2 is the latest tag.
    #+end_src
 
 The release runs =run=, =failed=, =rotate=, =why=, =history=, =failures=, =loads=, =runs=, =used=, =usage=, =pending=, =test-bundle=, =test-compare= and =lifecycle=.
-Release 0.2.1 has the first four only; the earlier shell implementation has been replaced by the static Zig binary.
-Release 0.4.1 and older keep no EasyBuild session log from =failed= when =eb= is not on =PATH=, as in a job that builds through eb-local; 0.4.2 then takes the newest =easybuild-*.log= from =TMP_LOGDIR= or =EASYBUILD_TMP_LOGDIR=.
-Release 0.4.2 and older have no =run=; 0.5.0 runs a build, keeps its output and, when it fails, keeps its logs as =failed= does.
-Release 0.5.0 and older follow a symbolic link planted at =LOGDIR/NAME.stdout.log=, at the newest session log in =TMP_LOGDIR= or at a build directory's =meson-logs/testlog.txt=, copy a source of any size, take a =NAME= that holds a =/=, run an =eb= from the working directory when =PATH= has an empty entry, and take any user's rotation lock file; 0.6.0 refuses each of these, keeps a source of at most 1 GiB, and creates the lock file with mode 0600.
+Version 0.2.1 provided the first four subcommands only, while the earlier shell implementation has been replaced by the static Zig binary.
+Up through 0.4.1, =failed= kept no EasyBuild session log when =eb= was absent from =PATH= (as in a job building through eb-local); 0.4.2 added fallback to the newest =easybuild-*.log= in =TMP_LOGDIR= or =EASYBUILD_TMP_LOGDIR=.
+Version 0.5.0 adds =run= to execute a build, keep its output, and save logs on failure as =failed= does.
+Up to 0.5.0, the binary could follow symbolic links at =LOGDIR/NAME.stdout.log=, the newest session log in =TMP_LOGDIR=, or =meson-logs/testlog.txt=. It also copied unbounded files, accepted =/= inside =NAME=, ran =eb= from the working directory on an empty =PATH= entry, and accepted any user's rotation lock file.
+Starting with 0.6.0, =eb-keep-logs= refuses each of these, caps copied sources at 1 GiB, and creates the lock file with mode 0600.
 
 * Install from source
 
@@ -72,11 +73,11 @@ The version line shows the release when you install a release file; a source bui
 
 | Message                                                                                         | Cause                                                                                 | What to do                                                                 |
 |-------------------------------------------------------------------------------------------------+---------------------------------------------------------------------------------------+----------------------------------------------------------------------------|
-| =eb-keep-logs-0.7.2-x86_64-linux-musl: FAILED= and =sha256sum: WARNING: 1 computed checksum did NOT match= | The file is not the one the checksums name.                          | Download again, and check again.                                           |
+| =eb-keep-logs-0.7.2-x86_64-linux-musl: FAILED= and =sha256sum: WARNING: 1 computed checksum did NOT match= | The downloaded file differs from the checksum entry.                          | Download again, and check again.                                           |
 | =curl: (22) The requested URL returned error: 404=                                              | The architecture is neither x86_64 nor aarch64, or =v= names no release.             | Install from source.                                                       |
 | =failed= keeps nothing on EasyBuild 5.3 or newer                                                | Release 0.2.1 predates the =--output-style=basic= fix for folded =eb --last-log= paths. | Install the latest release.                                                 |
-| The shell does not find =eb-keep-logs=                                                          | =~/.local/bin= is not on =PATH=.                                                      | Add it in your shell startup file.                                         |
-| =why= or =history= is not a subcommand of this script=                                         | The shell script is on =PATH= ahead of the release binary.                            | Install the release binary or a Zig build, and put it first on =PATH=.     |
+| Shell reports =eb-keep-logs= command missing                                                    | =~/.local/bin= is missing from =PATH=.                                                | Add it in your shell startup file.                                         |
+| =why is not a subcommand of this script= or =history is not a subcommand of this script=        | The shell script is on =PATH= ahead of the release binary.                            | Install the release binary or a Zig build, and put it first on =PATH=.     |
 
 * Related
 

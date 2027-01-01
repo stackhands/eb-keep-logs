@@ -4,14 +4,14 @@
 
 * Check whether a prefix is still in use
 
-Before uninstalling or retiring an install tree, see whether XALT or Lmod records still name paths under it.
+Check whether =XALT= or Lmod records still name paths under an install tree before uninstalling or retiring it.
 =runs= answers who ran one executable and skips link records; =loads= answers who loaded one module by name.
-=used= scans every record kind and aggregates by path. It does not record use, and it does not open a database.
+=used= scans every record kind and aggregates by path. It only reads existing files and leaves tracking databases untouched.
 
 ** Before starting
 
 - =eb-keep-logs= 0.2.0 or later. The shell script 0.1.0 answers =used= with =used is in the Zig build only=.
-- Files of XALT JSON objects and/or Lmod ModuleUsageTracking lines, as the site already keeps.
+- Files of =XALT= JSON objects and/or Lmod ModuleUsageTracking lines, as the site already keeps.
   Run records carry =userT= and optionally =libA=. Link records carry =resultT= and =linkA=.
   Package records carry =package_path=. Lmod lines carry =path= under the module tree.
 
@@ -25,9 +25,9 @@ Before uninstalling or retiring an install tree, see whether XALT or Lmod record
 
    Each hit is one line, =path=PATH kind=KIND last=TIME count=N=.
    =last= is the newest time seen for that path; it may be empty when no time was recorded.
-   No path under the prefix prints =nothing under /opt/site/software/pkg-1.0=.
+   When no path matches the prefix, =used= prints =nothing under /opt/site/software/pkg-1.0=.
 
-2. To gate uninstall or retire on zero use:
+2. To block uninstall or retirement when any path is still in use:
 
    #+begin_src bash
    eb-keep-logs used --prefix /opt/site/software/pkg-1.0 /var/log/xalt.json --require-none
@@ -55,4 +55,4 @@ Before uninstalling or retiring an install tree, see whether XALT or Lmod record
 
 - [[file:who-ran-an-executable.org][See who ran an executable]]
 - [[file:who-loaded-a-module.org][See who loaded a module]]
-- [[https://xalt.readthedocs.io/en/latest/120_xalt_json.html][A description of XALT's JSON record]]
+- [[https://xalt.readthedocs.io/en/latest/120_xalt_json.html][Upstream JSON record documentation]]

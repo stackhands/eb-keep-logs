@@ -34,11 +34,11 @@ Eight seed inputs are byte literals and strings in =src/fuzz_corpus.zig=.
 Seven of them contain binary bytes, and =empty.bin= moves because its name ends in =.bin=.
 The 27 plain-text seed inputs stay in =src/fuzz_corpus/=.
 =src/fuzz_corpus.zig= frames each seed for =std.testing.Smith.slice=.
-=staysInside= in =src/fuzz_scratch.zig= refuses a NUL byte and an absolute path.
+=staysInside= in =src/fuzz_scratch.zig= refuses a =NUL= byte and an absolute path.
 It also refuses a =..= that leaves the scratch root and a symbolic link.
 The lifecycle usage and rebuild-set readers refuse by exiting, so each runs in a child process.
-The =policy-nul.toml= seed in =src/fuzz_corpus.zig= holds the NUL byte in a trailing comment that =parsePolicy= once accepted.
-=src/fuzz_corpus/xalt-controls.json= holds the DEL, C1 and bidi characters that =runs --json= once copied.
+The =policy-nul.toml= seed in =src/fuzz_corpus.zig= contains the =NUL= byte in a trailing comment that =parsePolicy= once accepted.
+=src/fuzz_corpus/xalt-controls.json= contains the =DEL=, C1 and bidi characters that =runs --json= once copied.
 
 =zig build test=, =zig build unit=, =zig build cli=, =zig build crash-safety=, =zig build fuzz-tests= and =zig build fuzz= check =src/fuzz_corpus/= before the tests run.
 Each run that =zig build test= starts waits for that check, including the command-line tests and the shell suites.

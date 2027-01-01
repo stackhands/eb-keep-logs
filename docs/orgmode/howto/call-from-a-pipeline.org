@@ -13,7 +13,7 @@ The script keeps each failed build's logs next to its output and, at the end of 
 - =eb= and =eb-keep-logs= on the job's =PATH=.
   [[file:../tutorials/keep-a-failed-build-log.org][Keep a failed build's logs]] installs =eb-keep-logs=.
 - =bash= to run the script: it reads the exit status of =eb= from =PIPESTATUS=.
-- A directory for the logs of every run, here =~/build-logs=, that the build account can write and the end of a job leaves alone.
+- A persistent log directory, here =~/build-logs=, writable by the build account.
 - A build list, here =zen4.list=, with one easyconfig per line.
 
 ** Steps
@@ -51,9 +51,9 @@ The script keeps each failed build's logs next to its output and, at the end of 
      > "$LOGDIR/rotate.log" 2>&1
    #+end_src
 
-   =rotate= leaves alone the run that holds its output, so this run stays as it is however long it took, and a later run's =rotate= compresses it once it is old enough.
-   It leaves alone as well the runs of other jobs whose builds still write their logs, when they run on the same host.
-   When another run's =rotate= of the tree is under way, this one waits for it, up to 600 seconds; with =--lock-timeout 0= it leaves the work to that one at once and exits 75.
+   =rotate= skips the run receiving its own output, so this run stays intact however long it took, and a later run's =rotate= compresses it once it is old enough.
+   It also skips runs from other jobs on the same host whose builds still write their logs.
+   When another rotation of the tree is running, this call waits up to 600 seconds; with =--lock-timeout 0= it exits 75 immediately and leaves the work to the active rotation.
 
 ** Check that it worked
 
@@ -75,13 +75,13 @@ eb-keep-logs rotate: 0 files compressed, 0 runs deleted under /home/alice/build-
 #+end_example
 
 Each build has =NAME.stdout.log= and its =--tmp-logdir= under =easybuild-logs/=; a failed build also has =NAME.failed.ebout.log= and, when its last command failed, =NAME.failed.command-out.txt=.
-=eb-keep-logs why "$LOGDIR"= says from these files why each failed build failed; [[file:find-why-a-build-failed.org][Find why a build failed]] shows how.
+Run =eb-keep-logs why "$LOGDIR"= to print why each failed build stopped; [[file:find-why-a-build-failed.org][Find why a build failed]] shows how.
 
 ** If it fails
 
 | Message                                                                  | Cause                                                                                | What to do                                                       |
 |--------------------------------------------------------------------------+--------------------------------------------------------------------------------------+------------------------------------------------------------------|
-| =No EasyBuild log to keep for NAME: eb is not on PATH.=                  | =eb= is not on the =PATH= =failed= runs with, and the tmp-logdir holds no =easybuild-*.log=. | Give =failed= the =--tmp-logdir= =eb= ran with, or make =eb= available before the loop, for =failed= as for =eb=. |
+| =No EasyBuild log to keep for NAME: eb is not on PATH.=                  | =eb= is not on the =PATH= =failed= runs with, and the tmp-logdir contains no =easybuild-*.log=. | Give =failed= the =--tmp-logdir= =eb= ran with, or make =eb= available before the loop, for =failed= as for =eb=. |
 | =No EasyBuild log to keep for NAME.=                                     | =eb= wrote no log to the =--tmp-logdir= given to =failed=.                           | Give =eb= and =failed= the same directory.                       |
 | =Failed command output not kept: EASYBUILD_TMPDIR is not set.=           | =EASYBUILD_TMPDIR= is not in the environment of =failed=.                            | Export it at the start of the run.                               |
 | =Failed command output not kept: PATH is not under EASYBUILD_TMPDIR.=    | =eb= used another temporary directory, as when =--tmpdir= is on its command line.    | Set EasyBuild's temporary directory with =EASYBUILD_TMPDIR= only. |
