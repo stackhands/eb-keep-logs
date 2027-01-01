@@ -356,7 +356,8 @@ Environment:
                        journal+unix:///..., udp://host:port, tcp://host:port).
   EB_KEEP_LOGS_SYSLOG_PEN
                        IANA Private Enterprise Number for RFC 5424 SD-ID
-                       ebKeepLogs@<PEN>. Default: 32473 (RFC 5398 placeholder).
+                       ebKeepLogs@<PEN>. Default: 32473 (RFC 5612 example only).
+  BLESS_RUN_UUID       Optional Bless run UUID on failure events.
   TZ, TZDIR            The time zone of the local midnights, and the
                        directory of zone files.
 
