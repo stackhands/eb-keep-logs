@@ -1,0 +1,15 @@
+{
+  "challenge_module": "ComparatorChallenges.BundleRead",
+  "solution_module": "BundleRead",
+  "theorem_names": [
+    "report_needs_both",
+    "both_reads_report"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

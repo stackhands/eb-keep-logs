@@ -1,0 +1,17 @@
+{
+  "challenge_module": "ComparatorChallenges.ReportUtf8",
+  "solution_module": "ReportUtf8",
+  "theorem_names": [
+    "a_bad_byte_is_replaced",
+    "an_ascii_byte_stays",
+    "a_control_is_replaced",
+    "a_delete_is_replaced"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

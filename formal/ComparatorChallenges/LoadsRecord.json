@@ -1,0 +1,15 @@
+{
+  "challenge_module": "ComparatorChallenges.LoadsRecord",
+  "solution_module": "LoadsRecord",
+  "theorem_names": [
+    "five_fields_are_a_record",
+    "a_missing_host_is_not_a_record"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}
