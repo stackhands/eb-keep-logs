@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+  "skills": [
+    {
+      "name": "eb-keep-logs",
+      "type": "skill-md",
+      "description": "Keep a failed EasyBuild command's own output, which --tmp-logdir does not; rotate a pipeline's log tree",
+      "url": "https://stackhands.github.io/eb-keep-logs/.well-known/agent-skills/eb-keep-logs/SKILL.md",
+      "digest": "sha256:79123312955a27323ab6dd291d0bdc37cdbe49bcd4ca095197f35372aab0d7ba"
+    }
+  ]
+}
