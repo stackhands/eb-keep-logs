@@ -54,7 +54,7 @@ readable easyconfig in =RECIPE=.
 umask 077
 mkdir -p "$LOGDIR/eb"
 export EB_KEEP_LOGS_SYSLOG=journald
-bless --export-run-uuid --receipt "$LOGDIR/run.bin" -- \
+bless --export-run-uuid --dir "$LOGDIR" --receipt "$LOGDIR/run.bin" -- \
   eb-keep-logs run --name Example --log-dir "$LOGDIR" \
   --tmp-logdir "$LOGDIR/eb" -- eb --tmp-logdir="$LOGDIR/eb" "$RECIPE"
 #+end_src
