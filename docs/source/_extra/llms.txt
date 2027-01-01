@@ -10,3 +10,5 @@
 - [Reference](https://stackhands.github.io/eb-keep-logs/reference/index.html)
 - [Design](https://stackhands.github.io/eb-keep-logs/explanation/index.html)
 - [Source](https://github.com/stackhands/eb-keep-logs)
+- [Agent Skills Manifest](https://stackhands.github.io/eb-keep-logs/.well-known/agent-skills/index.json)
+- [Security Policy](https://stackhands.github.io/eb-keep-logs/.well-known/security.txt)
