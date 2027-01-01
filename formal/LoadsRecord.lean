@@ -2,8 +2,7 @@
   Data invariants for parseRecord in src/loads.zig.
 -/
 
-def isRecord (user module path host time : Bool) : Bool :=
-  user && module && path && host && time
+import ComparatorChallenges.LoadsRecordModel
 
 theorem five_fields_are_a_record :
     isRecord true true true true true = true := by

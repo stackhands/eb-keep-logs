@@ -10,6 +10,7 @@ They also feed the lifecycle policy, the time zone rules, the build log readers 
 The metrics, test bundle and command-line readers have targets of their own.
 =src/fuzz_unresolved_test.zig= checks the rows that =failures --unresolved= chooses.
 Its seed inputs are byte literals in that file.
+=src/fuzz_corpus_test.zig= checks that =checkFile= accepts only plain text under a plain name.
 Every test that opens a path keeps that open inside its scratch tree.
 
 ** Steps
@@ -29,13 +30,21 @@ The step compiles the fuzz tests in =safe= optimization and passes =--fuzz=1000=
    zig build test
    #+end_src
 
-The seed inputs are in =src/fuzz_corpus/=.
+Eight seed inputs are byte literals and strings in =src/fuzz_corpus.zig=.
+Seven of them contain binary bytes, and =empty.bin= moves because its name ends in =.bin=.
+The 27 plain-text seed inputs stay in =src/fuzz_corpus/=.
 =src/fuzz_corpus.zig= frames each seed for =std.testing.Smith.slice=.
 =staysInside= in =src/fuzz_scratch.zig= refuses a =NUL= byte and an absolute path.
 It also refuses a =..= that leaves the scratch root and a symbolic link.
 The lifecycle usage and rebuild-set readers refuse by exiting, so each runs in a child process.
-=src/fuzz_corpus/policy-nul.toml= contains the =NUL= byte in a trailing comment that =parsePolicy= once accepted.
+The =policy-nul.toml= seed in =src/fuzz_corpus.zig= contains the =NUL= byte in a trailing comment that =parsePolicy= once accepted.
 =src/fuzz_corpus/xalt-controls.json= contains the =DEL=, C1 and bidi characters that =runs --json= once copied.
+
+=zig build test=, =zig build unit=, =zig build cli=, =zig build crash-safety=, =zig build fuzz-tests= and =zig build fuzz= check =src/fuzz_corpus/= before the tests run.
+Each run that =zig build test= starts waits for that check, including the command-line tests and the shell suites.
+The check fails on a binary file, on a name that ends in =.bin= or =.gz= in any letter case, and on a directory or a symlink.
+=zig build fuzz-corpus-check= runs that check alone.
+Write a seed that is not plain text, or whose name ends in =.bin= or =.gz=, as a byte literal or a string in =src/fuzz_corpus.zig=.
 
 3. Check the Lean 4 theorems against their challenge statements:
 

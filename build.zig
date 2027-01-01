@@ -62,8 +62,22 @@ pub fn build(b: *std.Build) void {
     });
     b.step("docs", "Generate the API reference").dependOn(&docs.step);
 
+    const corpus_mod = b.createModule(.{
+        .root_source_file = b.path("src/fuzz_corpus_check.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+    });
+    const corpus_exe = b.addExecutable(.{ .name = "fuzz-corpus-check", .root_module = corpus_mod });
+    const corpus_run = b.addRunArtifact(corpus_exe);
+    corpus_run.setCwd(b.path("."));
+    corpus_run.has_side_effects = true;
+    corpus_run.expectExitCode(0);
+    b.step("fuzz-corpus-check", "Refuse a binary file, a .bin or .gz name in any letter case, a directory or a symlink in src/fuzz_corpus/").dependOn(&corpus_run.step);
+
     const unit = b.addTest(.{ .root_module = mod });
-    b.step("unit", "Run the unit tests").dependOn(&b.addRunArtifact(unit).step);
+    const unit_run = b.addRunArtifact(unit);
+    unit_run.step.dependOn(&corpus_run.step);
+    b.step("unit", "Run the unit tests after the corpus check").dependOn(&unit_run.step);
 
     // A second binary, under zig_common's own -Dtest-ops (atomic.replaceable),
     // so EB_KEEP_LOGS_TEST_KILL_AT can make it die by SIGKILL at a named step
@@ -106,15 +120,17 @@ pub fn build(b: *std.Build) void {
     cli_run.has_side_effects = true;
     cli_run.step.dependOn(&exe.step);
     cli_run.step.dependOn(&stack_exe.step);
+    cli_run.step.dependOn(&corpus_run.step);
     cli_run.setCwd(b.path("."));
-    b.step("cli", "Run the command-line tests written in Zig").dependOn(&cli_run.step);
+    b.step("cli", "Run the command-line tests written in Zig after the corpus check").dependOn(&cli_run.step);
 
     const crash_safety = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec bash tests/test_crash_safety.sh" });
     crash_safety.addArtifactArg(test_ops_exe);
     crash_safety.setCwd(b.path("."));
     crash_safety.expectExitCode(0);
     crash_safety.has_side_effects = true;
-    b.step("crash-safety", "Run the signal and crash safety suite").dependOn(&crash_safety.step);
+    crash_safety.step.dependOn(&corpus_run.step);
+    b.step("crash-safety", "Run the signal and crash safety suite after the corpus check").dependOn(&crash_safety.step);
 
     // The shell suite, run against this binary.
     // It and the case run below run in the build root: their script
@@ -127,6 +143,7 @@ pub fn build(b: *std.Build) void {
     suite.setCwd(b.path("."));
     suite.expectExitCode(0);
     suite.has_side_effects = true;
+    suite.step.dependOn(&corpus_run.step);
     // Fixed invocations, against the expected output under tests/golden/cases.
     // The killed-mid-compress case runs the test-ops binary.
     const diff = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" TEST_OPS_BIN=\"$1\" exec bash tests/test_cases.sh" });
@@ -135,22 +152,26 @@ pub fn build(b: *std.Build) void {
     diff.setCwd(b.path("."));
     diff.expectExitCode(0);
     diff.has_side_effects = true;
+    diff.step.dependOn(&corpus_run.step);
     const stable_output_test = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec bash tests/test_output_stability.sh" });
     stable_output_test.addArtifactArg(exe);
     stable_output_test.setCwd(b.path("."));
     stable_output_test.expectExitCode(0);
     stable_output_test.has_side_effects = true;
+    stable_output_test.step.dependOn(&corpus_run.step);
     const metrics_test = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec bash tests/test_metrics.sh" });
     metrics_test.addArtifactArg(test_ops_exe);
     metrics_test.setCwd(b.path("."));
     metrics_test.expectExitCode(0);
     metrics_test.has_side_effects = true;
+    metrics_test.step.dependOn(&corpus_run.step);
     // Fails loudly rather than skipping where strace is missing.
     const fsync_test = b.addSystemCommand(&.{ "bash", "-c", "TOOL_BIN=\"$0\" exec bash tests/test_rotate_fsync_durability.sh" });
     fsync_test.addArtifactArg(exe);
     fsync_test.setCwd(b.path("."));
     fsync_test.expectExitCode(0);
     fsync_test.has_side_effects = true;
+    fsync_test.step.dependOn(&corpus_run.step);
 
     const formal = b.step("formal", "Check the Lean 4 proofs and the action models in formal/");
     // lean reads formal/lean-toolchain from formal/.
@@ -160,7 +181,7 @@ pub fn build(b: *std.Build) void {
     lean_pin.has_side_effects = true;
     lean_pin.expectExitCode(0);
     formal.dependOn(&lean_pin.step);
-    const lean_good = [_][]const u8{ "CauseKey.lean", "HistorySlowest.lean", "OpenLogs.lean", "FollowList.lean", "CliSchema.lean", "CliHarness.lean", "BundleRead.lean", "RebuildSet.lean", "LifecycleGate.lean", "ModulercLine.lean", "LoadsRecord.lean", "RunsMatch.lean", "UsedPrefix.lean", "UsageSince.lean", "UsageNames.lean", "UsageTop.lean", "PendingMark.lean", "ReportUtf8.lean" };
+    const lean_good = [_][]const u8{ "HistorySlowest.lean", "OpenLogs.lean", "FollowList.lean", "CliSchema.lean", "CliHarness.lean", "RebuildSet.lean", "LifecycleGate.lean", "ModulercLine.lean", "RunsMatch.lean", "UsedPrefix.lean", "UsageSince.lean", "UsageNames.lean", "UsageTop.lean", "PendingMark.lean" };
     for (lean_good) |file| {
         const run = b.addSystemCommand(&.{ "lean", file });
         run.setCwd(b.path("formal"));
@@ -263,6 +284,12 @@ pub fn build(b: *std.Build) void {
         .{ .file = "FailuresUnresolved-broken-order.lean", .match = "Tactic `decide` proved that the proposition" },
         .{ .file = "FailuresUnresolved-broken-listed.lean", .match = "Tactic `decide` proved that the proposition" },
         .{ .file = "FailuresUnresolved-broken-sample.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "FuzzSeeds-broken-bytes.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "FuzzSeeds-broken-source.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "FuzzSeeds-broken-name.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "FuzzSeeds-broken-content.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "FuzzSeeds-broken-plain.lean", .match = "Tactic `decide` proved that the proposition" },
+        .{ .file = "FuzzSeeds-broken-gate.lean", .match = "Tactic `decide` proved that the proposition" },
     };
     for (lean_broken) |item| {
         const run = b.addSystemCommand(&.{ "lean", item.file });
@@ -382,6 +409,12 @@ pub fn build(b: *std.Build) void {
         .{ .model = "formal/FailuresUnresolved.tla", .cfg = "formal/FailuresUnresolved-broken-order.cfg", .meta = ".zig-cache/tlc-unresolved-order", .code = 12, .expect = &.{ "Error: Invariant WalkOrder is violated.", "The depth of the complete state graph search is 6." } },
         .{ .model = "formal/FailuresUnresolved.tla", .cfg = "formal/FailuresUnresolved-broken-write.cfg", .meta = ".zig-cache/tlc-unresolved-write", .code = 12, .expect = &.{ "Error: Invariant WritesNothing is violated.", "The depth of the complete state graph search is 2." } },
         .{ .model = "formal/FailuresUnresolved.tla", .cfg = "formal/FailuresUnresolved-broken-type.cfg", .meta = ".zig-cache/tlc-unresolved-type", .code = 12, .expect = &.{ "Error: Invariant TypeOK is violated.", "The depth of the complete state graph search is 6." } },
+        .{ .model = "formal/FuzzSeeds.tla", .cfg = "formal/FuzzSeeds.cfg", .meta = ".zig-cache/tlc-fuzz-seeds", .code = 0, .expect = &.{ "Model checking completed. No error has been found.", "648 states generated, 540 distinct states found", "The depth of the complete state graph search is 5." } },
+        .{ .model = "formal/FuzzSeeds.tla", .cfg = "formal/FuzzSeeds-broken-bytes.cfg", .meta = ".zig-cache/tlc-fuzz-seeds-bytes", .code = 12, .expect = &.{ "Error: Invariant SeedKept is violated.", "The depth of the complete state graph search is 2." } },
+        .{ .model = "formal/FuzzSeeds.tla", .cfg = "formal/FuzzSeeds-broken-name.cfg", .meta = ".zig-cache/tlc-fuzz-seeds-name", .code = 12, .expect = &.{ "Error: Invariant BinaryNameRefused is violated.", "The depth of the complete state graph search is 4." } },
+        .{ .model = "formal/FuzzSeeds.tla", .cfg = "formal/FuzzSeeds-broken-content.cfg", .meta = ".zig-cache/tlc-fuzz-seeds-content", .code = 12, .expect = &.{ "Error: Invariant BinaryContentRefused is violated.", "The depth of the complete state graph search is 4." } },
+        .{ .model = "formal/FuzzSeeds.tla", .cfg = "formal/FuzzSeeds-broken-gate.cfg", .meta = ".zig-cache/tlc-fuzz-seeds-gate", .code = 12, .expect = &.{ "Error: Invariant TestsAfterCleanCorpus is violated.", "The depth of the complete state graph search is 5." } },
+        .{ .model = "formal/FuzzSeeds.tla", .cfg = "formal/FuzzSeeds-broken-type.cfg", .meta = ".zig-cache/tlc-fuzz-seeds-type", .code = 12, .expect = &.{ "Error: Invariant TypeOK is violated.", "The depth of the complete state graph search is 2." } },
     };
     for (tla_runs) |item| {
         const run = b.addSystemCommand(&.{
@@ -407,7 +440,7 @@ pub fn build(b: *std.Build) void {
         formal.dependOn(&run.step);
     }
 
-    for ([_][]const u8{ "FuzzInputs.lean", "ComparatorChallenges/Model.lean", "ComparatorChallenges/FuzzStep.lean", "ComparatorChallenges/Scratch.lean", "ComparatorChallenges/Records.lean", "ComparatorChallenges/Config.lean", "ComparatorChallenges/Reports.lean", "ComparatorChallenges/Logs.lean", "FailureCauses.lean", "ComparatorChallenges/FailureCausesModel.lean", "ComparatorChallenges/FailureCauses.lean", "FailuresPass.lean", "ComparatorChallenges/FailuresPassModel.lean", "ComparatorChallenges/FailuresPass.lean", "FailuresQuiet.lean", "ComparatorChallenges/FailuresQuietModel.lean", "ComparatorChallenges/FailuresQuiet.lean", "FailuresUnresolved.lean", "ComparatorChallenges/FailuresUnresolvedModel.lean", "ComparatorChallenges/FailuresUnresolved.lean" }) |file| {
+    for ([_][]const u8{ "FuzzInputs.lean", "ComparatorChallenges/Model.lean", "ComparatorChallenges/FuzzStep.lean", "ComparatorChallenges/Scratch.lean", "ComparatorChallenges/Records.lean", "ComparatorChallenges/Config.lean", "ComparatorChallenges/Reports.lean", "ComparatorChallenges/Logs.lean", "FailureCauses.lean", "ComparatorChallenges/FailureCausesModel.lean", "ComparatorChallenges/FailureCauses.lean", "FailuresPass.lean", "ComparatorChallenges/FailuresPassModel.lean", "ComparatorChallenges/FailuresPass.lean", "FailuresQuiet.lean", "ComparatorChallenges/FailuresQuietModel.lean", "ComparatorChallenges/FailuresQuiet.lean", "FailuresUnresolved.lean", "ComparatorChallenges/FailuresUnresolvedModel.lean", "ComparatorChallenges/FailuresUnresolved.lean", "ReportUtf8.lean", "ComparatorChallenges/ReportUtf8Model.lean", "ComparatorChallenges/ReportUtf8.lean", "CauseKey.lean", "ComparatorChallenges/CauseKeyModel.lean", "ComparatorChallenges/CauseKey.lean", "BundleRead.lean", "ComparatorChallenges/BundleReadModel.lean", "ComparatorChallenges/BundleRead.lean", "LoadsRecord.lean", "ComparatorChallenges/LoadsRecordModel.lean", "ComparatorChallenges/LoadsRecord.lean", "FuzzSeeds.lean", "ComparatorChallenges/FuzzSeedsModel.lean", "ComparatorChallenges/FuzzSeeds.lean" }) |file| {
         addLakeLean(b, formal, &lean_pin.step, file);
     }
 
@@ -440,7 +473,8 @@ pub fn build(b: *std.Build) void {
     // so the fuzz tests are compiled in safe optimization.
     const fuzz_tests = b.addTest(.{ .root_module = fuzzModule(b, target, .ReleaseSafe, options.createModule()) });
     const run_fuzz_tests = b.addRunArtifact(fuzz_tests);
-    b.step("fuzz-tests", "Run the fuzz tests in safe optimization, fuzzing under --fuzz").dependOn(&run_fuzz_tests.step);
+    run_fuzz_tests.step.dependOn(&corpus_run.step);
+    b.step("fuzz-tests", "Run the fuzz tests in safe optimization, fuzzing under --fuzz, after the corpus check").dependOn(&run_fuzz_tests.step);
 
     const fuzz_limit = b.option(u32, "fuzz-limit", "Iterations of zig build fuzz, from 1 to 1000000") orelse 1000;
     if (fuzz_limit == 0 or fuzz_limit > 1_000_000) {
@@ -465,11 +499,15 @@ pub fn build(b: *std.Build) void {
     fuzz_run.setCwd(b.path("."));
     fuzz_run.has_side_effects = true;
     fuzz_run.expectExitCode(0);
-    b.step("fuzz", "Fuzz the eb-keep-logs parsers in safe optimization with a bounded --fuzz limit").dependOn(&fuzz_run.step);
+    b.step("fuzz", "Fuzz the eb-keep-logs parsers in safe optimization with a bounded --fuzz limit, after the corpus check").dependOn(&fuzz_run.step);
 
-    const test_step = b.step("test", "Run the unit tests, the command-line suites and the expected-output cases");
-    test_step.dependOn(&b.addRunArtifact(fuzz_replay).step);
-    test_step.dependOn(&b.addRunArtifact(unit).step);
+    const test_step = b.step("test", "Run the unit tests, the command-line suites and the expected-output cases after the corpus check");
+    const fuzz_replay_run = b.addRunArtifact(fuzz_replay);
+    fuzz_replay_run.step.dependOn(&corpus_run.step);
+    test_step.dependOn(&fuzz_replay_run.step);
+    const test_unit_run = b.addRunArtifact(unit);
+    test_unit_run.step.dependOn(&corpus_run.step);
+    test_step.dependOn(&test_unit_run.step);
     test_step.dependOn(&cli_run.step);
     test_step.dependOn(&suite.step);
     test_step.dependOn(&diff.step);

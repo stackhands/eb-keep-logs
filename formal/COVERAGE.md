@@ -693,3 +693,42 @@ Every `formal/FailuresUnresolved*.cfg` checks `TypeOK`.
 
 `formal/FailureCauses.lean`, `formal/FailuresPass.lean`, `formal/FailuresQuiet.lean` and `formal/FailuresUnresolved.lean` import their definitions from `formal/ComparatorChallenges/NAMEModel.lean`.
 `formal/ComparatorChallenges/NAME.lean` states the same theorems as `formal/NAME.lean` for `FailureCauses`, `FailuresPass`, `FailuresQuiet` and `FailuresUnresolved`.
+
+`formal/FuzzSeeds.lean` covers `raw`, `checkFile` and `checkDir` in `src/fuzz_corpus.zig` and the corpus check in `build.zig`.
+`formal/ComparatorChallenges/FuzzSeedsModel.lean` has the definitions that file imports.
+`moved_seed_keeps_bytes` states that a seed moved into source keeps its bytes.
+`moved_seed_is_in_source` states that the moved seed is stored in source.
+`binary_name_refused` states that `checkFile` refuses a binary name.
+`binary_content_refused` states that `checkFile` refuses binary content.
+`plain_file_accepted` states that `checkFile` accepts a plain-text file.
+`tests_wait_for_corpus` states that the tests run only when every corpus file is accepted.
+`formal/FuzzSeeds-broken-bytes.lean` stores an empty seed in place of the original.
+`formal/FuzzSeeds-broken-source.lean` leaves the seed where it was.
+`formal/FuzzSeeds-broken-name.lean` ignores the file name.
+`formal/FuzzSeeds-broken-content.lean` ignores the file content.
+`formal/FuzzSeeds-broken-plain.lean` refuses every file.
+`formal/FuzzSeeds-broken-gate.lean` runs the tests whatever the corpus contains.
+Lean must reject each of those six files.
+`formal/FuzzSeeds.tla` covers the same seed move and corpus check.
+The spec bounds the corpus directory to two files.
+`TypeOK` bounds the phase, the seed, the stored seed, the files and the scan position.
+`SeedKept` asks the stored seed to equal the original seed.
+`BinaryNameRefused` asks the scan to refuse a corpus with a binary name.
+`BinaryContentRefused` asks the scan to refuse a corpus with binary content.
+`TestsAfterCleanCorpus` asks that the tests run only after a clean corpus.
+`formal/FuzzSeeds.cfg` generates 648 states and finds 540 distinct states.
+The depth of that search is 5.
+`formal/FuzzSeeds-broken-bytes.cfg` sets `KeepBytes` to false.
+The checker on that config rejects `SeedKept` at depth 2.
+`formal/FuzzSeeds-broken-name.cfg` sets `CheckName` to false.
+The checker on that config rejects `BinaryNameRefused` at depth 4.
+`formal/FuzzSeeds-broken-content.cfg` sets `CheckContent` to false.
+The checker on that config rejects `BinaryContentRefused` at depth 4.
+`formal/FuzzSeeds-broken-gate.cfg` sets `Gate` to false.
+The checker on that config rejects `TestsAfterCleanCorpus` at depth 5.
+`formal/FuzzSeeds-broken-type.cfg` sets `LoseType` to true.
+The checker on that config rejects `TypeOK` at depth 2.
+Every `formal/FuzzSeeds*.cfg` checks `TypeOK`.
+
+`formal/ReportUtf8.lean`, `formal/CauseKey.lean`, `formal/BundleRead.lean`, `formal/LoadsRecord.lean` and `formal/FuzzSeeds.lean` import their definitions from `formal/ComparatorChallenges/NAMEModel.lean`.
+`formal/ComparatorChallenges/NAME.lean` states and proves the same theorems as `formal/NAME.lean` for `ReportUtf8`, `CauseKey`, `BundleRead`, `LoadsRecord` and `FuzzSeeds`.

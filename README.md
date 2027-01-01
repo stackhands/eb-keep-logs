@@ -51,7 +51,10 @@ zig-out/bin/eb-keep-logs --version
 `zig build test` runs its unit tests, the command-line suites against the binary, and `tests/test_cases.sh`.
 `zig build cli` runs the Zig command-line tests under `tests/cli`.
 `zig build fuzz` runs the fuzz tests of the parsers in safe optimization, bounded by `-Dfuzz-limit`.
-`zig build comparator` checks the Lean 4 theorems of `formal/FuzzInputs.lean`, `formal/FailureCauses.lean`, `formal/FailuresPass.lean`, `formal/FailuresQuiet.lean` and `formal/FailuresUnresolved.lean` against `formal/ComparatorChallenges/`.
+`zig build fuzz-corpus-check` fails when `src/fuzz_corpus/` contains a binary file, a `.bin` or `.gz` name in any letter case, a directory or a symlink.
+`zig build test`, `zig build unit`, `zig build cli`, `zig build crash-safety`, `zig build fuzz-tests` and `zig build fuzz` run that check before the tests.
+Each run that `zig build test` starts waits for that check, including the command-line tests and the shell suites.
+`zig build comparator` checks the Lean 4 theorems of `formal/FuzzInputs.lean`, `formal/FailureCauses.lean`, `formal/FailuresPass.lean`, `formal/FailuresQuiet.lean`, `formal/FailuresUnresolved.lean`, `formal/ReportUtf8.lean`, `formal/CauseKey.lean`, `formal/BundleRead.lean`, `formal/LoadsRecord.lean` and `formal/FuzzSeeds.lean` against `formal/ComparatorChallenges/`.
 `tests/test_cases.sh` compares the binary's output on fixed invocations with the expected output under `tests/golden/cases`.
 
 `zig build formal` checks the Lean 4 proofs and the Temporal Logic of Actions models in `formal/`.
