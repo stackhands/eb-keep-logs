@@ -1,4 +1,4 @@
-# Security Policy
+# Security policy
 
 ## Supported versions
 
@@ -6,10 +6,10 @@ Security fixes apply to the latest tagged release (`vX.Y.Z`) on `main`.
 
 ## Trust boundaries
 
-- `eb-keep-logs` reads EasyBuild, Lmod, and XALT logs and may copy or
+- `eb-keep-logs` reads EasyBuild, Lmod, and `XALT` logs and may copy or
   compress them. Those logs can contain command lines, paths, and account
   names. Treat a log tree as private input.
-- Run the tool under the account that owns the log tree, with
+- Run the tool under the build account responsible for the log tree, with
   least-privilege credentials and without unrelated secrets in the
   environment.
 - Treat release tags, commit signatures, and `build.zig.zon` dependency hashes
@@ -21,7 +21,7 @@ Please **do not** open a public GitHub issue for security vulnerabilities.
 
 Email the maintainer privately at [rgoswami@ieee.org](mailto:rgoswami@ieee.org)
 with the affected version/tag or commit SHA, a minimal reproducer, and the
-observed impact. Do not include credentials or private site configuration.
+observed impact. Omit credentials and private site configuration.
 
 ## Response targets
 
@@ -32,5 +32,4 @@ observed impact. Do not include credentials or private site configuration.
 
 ## Safe harbor
 
-Good-faith security research that avoids degrading service availability or
-exfiltrating user data will not face legal action.
+We will not pursue legal action against good-faith security research that avoids degrading service availability or exfiltrating user data.

@@ -4,8 +4,8 @@
 
 * Review unused installed software
 
-Use =usage= to make a review list from an EasyBuild software tree and the XALT and Lmod records you retain.
-It reports candidates; it does not retire or uninstall anything.
+Use =usage= to make a review list from an EasyBuild software tree and the =XALT= and Lmod records you retain.
+It reports candidates and leaves installed software and modules untouched.
 
 1. Identify the two install roots.
    The software root has direct =Name/Version= directories, and the module root contains the module files named in Lmod's ModuleUsageTracking records:
@@ -16,7 +16,7 @@ It reports candidates; it does not retire or uninstall anything.
    #+end_src
 
 2. List entries with no recorded hit.
-   Pass every retained XALT JSON and Lmod usage-log file in one invocation:
+   Pass every retained =XALT= JSON and Lmod usage-log file in one invocation:
 
    #+begin_src bash
    eb-keep-logs usage \
@@ -42,7 +42,7 @@ It reports candidates; it does not retire or uninstall anything.
      /var/log/xalt/run.json /var/log/lmod/module-usage.log
    #+end_src
 
-   A record without a numeric time does not count when =--since= is present.
+   With =--since= set, =usage= skips records lacking a numeric timestamp.
 
 4. Make the complementary active inventory when planning a stack.
 
@@ -56,9 +56,9 @@ It reports candidates; it does not retire or uninstall anything.
    #+end_src
 
    =active.txt= is in the plain =Name/Version= listing format accepted by =eb-stack stack gap --site active.txt=.
-   Pass it to =stack gap= with that command's target stack, easyconfig and generation arguments; =usage= deliberately does not reproduce gap classification.
+   Pass it to =stack gap= with that command's target stack, easyconfig and generation arguments; =usage= leaves gap classification to =eb-stack=.
 
-5. Rank the modules with the most recorded hits when the review needs the busy end of the same records.
+5. Rank the active modules in that listing by hit count when stack planning needs the busy end of the records.
 
    #+begin_src bash
    eb-keep-logs usage \
@@ -74,7 +74,7 @@ It reports candidates; it does not retire or uninstall anything.
    Add =--active= when the next step wants one =Name/Version= per line.
    =--top= with =--unused= is refused.
    =--since= still decides which records count.
-   The command only reads.
+   The command only reads these records.
 
-Add =--json= to any invocation when another program needs the counts and newest times as well as the active state.
-With =--top=, that document has kind =usage-top= and =lifecycle= will not accept it as a full usage report.
+Add =--json= to any =usage= invocation when another program needs the recorded hit counts and newest times as well as the active state.
+With =--top=, that document has kind =usage-top= and =lifecycle= will refuse it as a full usage report.

@@ -1,8 +1,8 @@
 # Comparator challenges
 
 `formal/ComparatorChallenges/Model.lean` is the shared vocabulary.
-Each challenge module imports its vocabulary and proves the statements that the comparator checks against the solution module.
-`formal/FuzzInputs.lean` imports the same vocabulary and proves those statements.
+Each challenge module imports its vocabulary and establishes the statements that the comparator checks against the solution module.
+`formal/FuzzInputs.lean` imports the same vocabulary and establishes those statements.
 `FailureCauses`, `FailuresPass`, `FailuresQuiet` and `FailuresUnresolved` each have a vocabulary of their own in `formal/ComparatorChallenges/NAMEModel.lean`.
 `formal/NAME.lean` and `formal/ComparatorChallenges/NAME.lean` both import that vocabulary.
 [Comparator](https://github.com/leanprover/comparator) checks that both modules state the same theorems.
@@ -47,7 +47,7 @@ lake env comparator ComparatorChallenges/Scratch.json
 `formal/comparator_check.zig` uses its fallback when `comparator` is absent from `PATH`.
 The fallback builds both modules with `lake build`.
 It then exports each challenged theorem from the challenge module and from the solution module with `formal/ExportStatement.lean`.
-The export holds the theorem's type, the declarations that type uses, and the axioms its proof uses.
+The export contains the theorem's type, the declarations that type uses, and the axioms its derivation uses.
 The fallback compares the two statements line by line and refuses any axiom outside the permitted list.
 Before that comparison, the fallback removes the module path from each hygienic Lean name and keeps the number that follows it.
 The exports are written to `.zig-cache/comparator-fallback/`.

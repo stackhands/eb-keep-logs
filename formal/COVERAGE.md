@@ -65,10 +65,10 @@ That state has `pc = "bogus"`.
 The depth of that search is 5.
 
 `formal/CauseKey.lean` covers `visible`, `dropSessionHead`, `dropTook`, `dropReportAt`, `clip`, `causeLine` and `groupCauses` in `src/why.zig`.
-ANSI colour is left off before the session head, the duration and the report site.
+`ANSI` colour is left off before the session head, the duration and the report site.
 A ` (took DURATION)` stays when more of the line follows its closing parenthesis.
-The last ` (took ` is the duration that is left off, so an earlier ` (took ` stays in the cause key.
-An earlier ` (took ` or report site that sits against a trailing marker of the same kind stays in the cause key.
+Only the trailing ` (took ` duration is stripped, leaving any earlier ` (took ` in the cause key.
+An earlier ` (took ` or report site that sits against a trailing marker of the same kind also remains intact.
 `adjacent_marker_stays_in_the_key` keeps that earlier marker.
 The last ` (at ` is the report site that can be left off.
 The cause key is the full error line after those drops, clipped at 400 bytes.
@@ -196,7 +196,7 @@ The depth of that search is 2.
 A descriptor mode is open for writing only when bit 128 is set.
 A read-only descriptor stays out of the recorded runs.
 Two writable descriptors of one run record that run once.
-`livePair` says the scratch of the current process entry and the current descriptor entry holds at most two names.
+`livePair` says the scratch of the current process entry and the current descriptor entry retains at most two names.
 `formal/broken/ReadOnlyStaysOut.lean` records a read-only descriptor.
 Lean rejects that recording.
 `formal/broken/OneName.lean` adds a third scratch slot.
@@ -218,7 +218,7 @@ Lean rejects `otherReadErrorStopsScan` on that file.
 The model has two processes and two descriptors on each process.
 `ReadOnlyStaysOut` says run `s` stays out of the recorded set.
 `WritableIsRecorded` says run `r` is recorded when the scan is done.
-`LivePair` says the scratch holds at most those two entries.
+`LivePair` says the scratch retains at most those two entries.
 `ScanGoesOn` says `failed` stays false.
 `ScanGoesOn` says a finished scan has moved past the last process.
 A vanished descriptor directory of the second process leaves that scan going.
@@ -234,7 +234,7 @@ Lean rejects `failedDropsLaterRuns` on that file.
 The good model has 13 generated states, 9 distinct states, and a depth of 8.
 `formal/OpenLogs-broken.cfg` sets `RecordReadOnly` to true.
 The model checker reports a violation of `ReadOnlyStaysOut` at state 4.
-That state holds `"r"` and `"s"` in `recorded` with `retained = 2`.
+That state contains `"r"` and `"s"` in `recorded` with `retained = 2`.
 The depth of that search is 4.
 `formal/OpenLogs-broken-names.cfg` sets `KeepNames` to true.
 The model checker reports a violation of `LivePair` at state 4.
@@ -316,7 +316,7 @@ The sync commit is develop `576354e6117e2425f5f4851508fba286372d3c38`.
 
 `formal/CliSchema.lean` models `Checker.check` in `tests/cli/schema.zig`.
 An integer field at its minimum is accepted.
-A string is not an integer.
+A string fails the integer type check.
 An integer below its minimum is refused.
 `formal/CliSchema-broken-accept.lean` accepts nothing, so the minimum case is refused.
 `formal/CliSchema-broken-type.lean` treats every value as the wanted kind, so a string passes as an integer.
@@ -356,9 +356,9 @@ The model checker on that config rejects `RanIsCompared` at state 4.
 That state has `pc = "done"` and `compared = FALSE`.
 The depth of that search is 4.
 
-`formal/LifecycleGate.lean` models the candidate-remove gate in `cmdLifecycle` in `src/lifecycle.zig`.
+`formal/LifecycleGate.lean` models the candidate-remove check in `cmdLifecycle` in `src/lifecycle.zig`.
 Removal needs an observation, a dependent check, a listed easyconfig, and no dependents.
-`listed` holds when the easyconfig is in `rebuild_info.changed` and is absent from `rebuild_info.missing`.
+`listed` is true when the easyconfig is in `rebuild_info.changed` and is absent from `rebuild_info.missing`.
 `deps` counts the dependents after the module's own name is dropped.
 An idle install with no dependents is removed.
 An easyconfig absent from the rebuild set is forbidden.
@@ -367,7 +367,7 @@ An easyconfig absent from the rebuild set is forbidden.
 `formal/LifecycleGate-broken-dependents.lean` removes an install that still has a dependent.
 `formal/LifecycleGate-broken-keep.lean` keeps an idle install that has no dependents.
 `formal/LifecycleGate-broken-absent.lean` removes an easyconfig absent from the rebuild set.
-`formal/LifecycleGate.tla` models the same gate as an order.
+`formal/LifecycleGate.tla` models the same precondition as an order.
 A remove follows the observation, the dependent check and the listing of the easyconfig.
 `RemoveAfterGates` also keeps a remove away from an install that still has a dependent.
 The model checker finds 16 states, 8 of them distinct, and the depth of that search is 5.
@@ -418,11 +418,11 @@ The depth of that search is 2.
 
 `formal/LoadsRecord.lean` models `parseRecord` in `src/loads.zig`.
 Five fields make a record.
-A line that misses the host is not a record.
+A line missing the host fails record parsing.
 `formal/LoadsRecord-broken-fields.lean` refuses a line that has all five fields.
 `formal/LoadsRecord-broken-host.lean` treats a missing host as present.
 `formal/LoadsRecord.tla` models `formatLoads` in `src/loads.zig`.
-`OnlyRecords` keeps a line that is not a record out of the report.
+`OnlyRecords` keeps non-record lines out of the report.
 The model checker finds 6 states, 3 of them distinct, and the depth of that search is 3.
 `formal/LoadsRecord-broken.cfg` keeps that line.
 The model checker on that config rejects `OnlyRecords` at state 3.
@@ -507,20 +507,20 @@ That state has `builds = 3`.
 The depth of that search is 4.
 
 `formal/ReportUtf8.lean` models `emit` in `src/utf8_text.zig`.
-A byte that is not UTF-8 is replaced by U+FFFD.
-An ASCII byte stays as it is.
-With `one_line` false, a control below 32 other than TAB, LF and CR is replaced by U+FFFD.
-DEL is replaced by U+FFFD.
+Any invalid UTF-8 byte becomes `U+FFFD`.
+Every printable `ASCII` byte stays unchanged.
+With `one_line` false, control bytes below 32 other than `TAB`, `LF`, and `CR` map to `U+FFFD`.
+The `DEL` byte maps to `U+FFFD`.
 `formal/ReportUtf8-broken-control.lean` keeps that control.
-`formal/ReportUtf8-broken-delete.lean` keeps DEL.
+`formal/ReportUtf8-broken-delete.lean` keeps `DEL`.
 `formal/ReportUtf8-broken-copy.lean` copies the bad byte through.
-`formal/ReportUtf8-broken-ascii.lean` replaces the ASCII byte.
+`formal/ReportUtf8-broken-ascii.lean` replaces the `ASCII` byte.
 `formal/ReportUtf8.tla` models `emit` in `src/utf8_text.zig`.
 `NoRawBad` keeps the raw bad byte out of the output.
 The model checker finds 8 states, 4 of them distinct, and the depth of that search is 4.
 `NoRawControl` keeps a raw control byte out of the output.
-`NoRawDelete` keeps a raw DEL out of the output.
-`formal/ReportUtf8-broken-delete.cfg` copies DEL into the output.
+`NoRawDelete` keeps a raw `DEL` out of the output.
+`formal/ReportUtf8-broken-delete.cfg` copies `DEL` into the output.
 The model checker on that config rejects `NoRawDelete` at state 3.
 That state has `out = 127`.
 The depth of that search is 3.
@@ -553,19 +553,19 @@ That state has `pc = "done"` and `read = FALSE`.
 The depth of that search is 4.
 
 `formal/HistorySlowest.lean` covers `slowestBuilds` and `cmdHistory` in `src/why.zig`.
-The selection holds at most N builds for every list of builds.
-No omitted build is slower than a selected build, for every list of builds.
-Equal durations keep the older build first, for every list of builds.
+The selection contains at most N builds for any input list.
+No omitted build is slower than a selected build across all inputs.
+Equal durations keep the older build first in every ordering.
 `formal/HistorySlowest-broken.lean` ranks the shortest durations first and keeps one build past N.
 Inserting a build into an empty list duplicates that build.
 `order` passes `insert` a tail that already starts with the build.
 Equal durations in that file keep the newer build first.
 Lean must reject `order_desc` and `order_older_first` on that file.
-Lean must reject `selection_holds_at_most_n` and `no_omitted_build_is_slower` on that file.
-Lean must reject `insert_perm` and `order_perm` on that file.
+It also rejects `selection_holds_at_most_n` and `no_omitted_build_is_slower` there.
+Both `insert_perm` and `order_perm` fail on the broken implementation as well.
 `formal/HistorySlowest.tla` covers the same two functions.
 `SelectionWritesNothing` says the selection writes nothing.
-`AtMostN` says the selection holds at most N builds.
+`AtMostN` says the selection contains at most N builds.
 `NoOmittedSlower` says no omitted build is slower than a selected build.
 `OlderKeptFirst` says equal durations keep the older kept build first.
 The model checker finds 6 states, 5 of them distinct, and the depth of that search is 5.
@@ -640,12 +640,12 @@ That state has `pc = "bogus"`.
 The depth of that search is 2.
 
 `formal/FuzzInputs.lean` covers the fuzz step and the parsers it checks.
-`formal/ComparatorChallenges/Model.lean` holds the definitions that file imports.
+`formal/ComparatorChallenges/Model.lean` defines the vocabulary that file imports.
 `formal/FuzzInputs.lean` has 20 theorems.
 Each theorem has one `formal/FuzzInputs-broken-*.lean` file.
-`runs_json_drops_controls` states that `formatJson` in `src/runs.zig` drops DEL, C1 controls and bidi overrides.
+`runs_json_drops_controls` states that `formatJson` in `src/runs.zig` drops `DEL`, C1 controls and bidi overrides.
 `lifecycle_json_drops_controls` states the same for `formatJson` in `src/lifecycle.zig`.
-`policy_refuses_nul_comment` states that `parsePolicy` refuses a NUL in a comment on its own line and after a value.
+`policy_refuses_nul_comment` states that `parsePolicy` refuses a `NUL` in a comment on its own line and after a value.
 `bundle_key_separates_fields` states that `modulesKey` leaves one unescaped `=` on each module line.
 `formal/FuzzInputs.tla` checks `TypeOK` and eight invariants.
 Each of those properties has a `formal/FuzzInputs-broken-*.cfg` config that violates it.

@@ -6,12 +6,12 @@
 
 Use this to find which files of a run must not leave it, for example before you attach a build's logs to a ticket.
 A failed compile line of licensed software can print the licence number, so =eb-keep-logs failed= closes the copies it keeps to other users and lists them in =.licensed-logs= in the run directory, one absolute path per line.
-The build's output and the files EasyBuild wrote to the =--tmp-logdir= hold the same lines, and EasyBuild's test report there holds the build's environment; =failed= closes them too, but does not list them.
+EasyBuild writes those same lines to the build output and =--tmp-logdir= files, and saves the build environment in its test report; =failed= closes them too while leaving them unlisted.
 This guide lists them, then shows what is left.
 
 ** Before you start
 
-- A run directory in which =eb-keep-logs failed= kept a build's logs, such as the one from [[file:../tutorials/keep-a-failed-build-log.org][Keep a failed build's logs]], and =LOGDIR= set to it, as the tutorial sets it.
+- A run directory with logs kept by =eb-keep-logs failed= (see [[file:../tutorials/keep-a-failed-build-log.org][Keep a failed build's logs]]), with =LOGDIR= pointing to it.
 - =realpath=, =grep= and =find=.
 
 ** Steps
@@ -52,7 +52,7 @@ This guide lists them, then shows what is left.
    #+end_example
 
    Here they are the copies of the easyconfig and the easyblock that EasyBuild keeps to reproduce the build.
-   Look at any file before you share it: the list says which files are known to hold such lines, not that the others are free of them.
+   Look at any file before you share it: the list says which files are known to contain such lines, without guaranteeing that the others are free of them.
 
 ** Check that it worked
 

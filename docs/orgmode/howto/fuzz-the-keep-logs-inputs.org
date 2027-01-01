@@ -31,11 +31,11 @@ The step compiles the fuzz tests in =safe= optimization and passes =--fuzz=1000=
 
 The seed inputs are in =src/fuzz_corpus/=.
 =src/fuzz_corpus.zig= frames each seed for =std.testing.Smith.slice=.
-=staysInside= in =src/fuzz_scratch.zig= refuses a NUL byte and an absolute path.
+=staysInside= in =src/fuzz_scratch.zig= refuses a =NUL= byte and an absolute path.
 It also refuses a =..= that leaves the scratch root and a symbolic link.
 The lifecycle usage and rebuild-set readers refuse by exiting, so each runs in a child process.
-=src/fuzz_corpus/policy-nul.toml= holds the NUL byte in a trailing comment that =parsePolicy= once accepted.
-=src/fuzz_corpus/xalt-controls.json= holds the DEL, C1 and bidi characters that =runs --json= once copied.
+=src/fuzz_corpus/policy-nul.toml= contains the =NUL= byte in a trailing comment that =parsePolicy= once accepted.
+=src/fuzz_corpus/xalt-controls.json= contains the =DEL=, C1 and bidi characters that =runs --json= once copied.
 
 3. Check the Lean 4 theorems against their challenge statements:
 
