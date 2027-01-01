@@ -104,7 +104,8 @@ eb-keep-logs --version
 | =EB_KEEP_LOGS_NOW=    | =rotate=, =lifecycle= | The time =rotate= and =lifecycle= take as now, in seconds since the epoch: an integer. Unset or empty, it is the current time. =lifecycle --now= overrides it.                                                                                                                                                                                                                                                                                                      |
 | =EB_PIPELINE_LOG_DIR= | =rotate= | The run containing this path is left alone: it is the run eb-pipeline writes into. Unset, empty, or pointing to a missing path, it changes nothing.                                                                                                                                                                                                                                                                  |
 | =EB_KEEP_LOGS_SYSLOG= | =failed=, =rotate= | Default =--syslog= target (=journald=, =syslog=, =unix:///path=, =journal+unix:///path=, =udp://host:port=, or =tcp://host:port=). Unset or empty, no syslog event is emitted.                                                                                                                                                                                                                                      |
-| =EB_KEEP_LOGS_SYSLOG_PEN= | =failed=, =rotate= | Positive decimal Internet Assigned Numbers Authority Private Enterprise Number used as the suffix of the =RFC 5424= =SD-ID= (=ebKeepLogs@<PEN>=). Unset or empty, defaults to =32473=, the documentation placeholder (=RFC 5398= and =RFC 5424= section 6.3.2) reserved until a site number is assigned.                                                                                                               |
+| =EB_KEEP_LOGS_SYSLOG_PEN= | =failed=, =rotate= | Use the site's registered Private Enterprise Number in the RFC 5424 identifier =ebKeepLogs@<PEN>=. The default =32473= is for examples only (RFC 5612). |
+| =BLESS_RUN_UUID= | =failed=, =run= | Optional lower-case UUIDv4 supplied by Bless. A failure event carries =runUuid= in RFC 5424 or =BLESS_RUN_UUID= in the journal. Invalid values leave the field absent. |
 | =TZ=                  | =rotate= | The time zone of the local midnight: unset, =/etc/localtime=; empty, =UTC=; otherwise, with a leading =:= dropped, a zone file, by name under =TZDIR= or by absolute path, or else a POSIX rule string such as =CET-1CEST,M3.5.0,M10.5.0/3=, as the shell script's =date= reads it, a malformed one as far as glibc reads it. An unreadable zone falls back to =UTC=; [[file:compatibility.org][Compatibility]] lists the zones =date= reads otherwise. |
 | =TZDIR=               | =rotate= | The directory of zone files, =/usr/share/zoneinfo= when unset or empty.                                                                                                                                                                                                                                                                                                                                              |
 
@@ -993,7 +994,8 @@ Environment:
                        journal+unix:///..., udp://host:port, tcp://host:port).
   EB_KEEP_LOGS_SYSLOG_PEN
                        IANA Private Enterprise Number for RFC 5424 SD-ID
-                       ebKeepLogs@<PEN>. Default: 32473 (RFC 5398 placeholder).
+                       ebKeepLogs@<PEN>. Default: 32473 (RFC 5612 example only).
+  BLESS_RUN_UUID       Optional Bless run UUID on failure events.
   TZ, TZDIR            The time zone of the local midnights, and the
                        directory of zone files.
 

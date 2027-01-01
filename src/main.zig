@@ -424,7 +424,8 @@ const usage_text =
     \\                       journal+unix:///..., udp://host:port, tcp://host:port).
     \\  EB_KEEP_LOGS_SYSLOG_PEN
     \\                       IANA Private Enterprise Number for RFC 5424 SD-ID
-    \\                       ebKeepLogs@<PEN>. Default: 32473 (RFC 5398 placeholder).
+    \\                       ebKeepLogs@<PEN>. Default: 32473 (RFC 5612 example only).
+    \\  BLESS_RUN_UUID       Optional Bless run UUID on failure events.
     \\  TZ, TZDIR            The time zone of the local midnights, and the
     \\                       directory of zone files.
     \\
@@ -854,6 +855,24 @@ fn resolveSyslog(c: Ctx, cli_syslog: ?[]const u8) ?syslog.Target {
     return target;
 }
 
+/// A child can report its Bless run before the receipt exists. A malformed
+/// identifier must never suppress the failure report.
+fn blessRunUuid(value: ?[]const u8) ?[]const u8 {
+    const s = value orelse return null;
+    if (s.len != 36 or s[14] != '4') return null;
+    switch (s[19]) {
+        '8', '9', 'a', 'b' => {},
+        else => return null,
+    }
+    for (s, 0..) |ch, i| {
+        switch (i) {
+            8, 13, 18, 23 => if (ch != '-') return null,
+            else => if (!std.ascii.isDigit(ch) and !(ch >= 'a' and ch <= 'f')) return null,
+        }
+    }
+    return s;
+}
+
 fn emitFailedSyslog(
     c: Ctx,
     target: ?syslog.Target,
@@ -910,6 +929,11 @@ fn emitFailedSyslog(
         .{ .key = "SLURM_JOB_ID", .value = job },
         .{ .key = "SLURM_STEP_ID", .value = step },
     }) catch return;
+
+    if (blessRunUuid(c.getenv("BLESS_RUN_UUID"))) |id| {
+        params.append(a, .{ .key = "runUuid", .value = id }) catch return;
+        jfields.append(a, .{ .key = "BLESS_RUN_UUID", .value = id }) catch return;
+    }
 
     const msg = if (kept > 0)
         (a.print("eb-keep-logs failed: kept {d} file{s} for {s} (status {s})", .{ kept, plural(kept), name, status }) catch return)

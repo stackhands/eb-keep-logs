@@ -259,6 +259,62 @@ class KeepLogsSyslogTests(unittest.TestCase):
         self.assertEqual(missing.returncode, 0)
         self.assertTrue(os.path.isfile(os.path.join(self.logdir, "Foo-1.0.failed.ebout.log")))
 
+    def test_bless_run_id_is_a_correlation_hint_on_both_transports(self):
+        run_id = "28655c71-b782-4a67-9a96-f135397b3692"
+        job = dict(SLURM_JOB_ID="54", SLURM_STEP_ID="batch")
+        for scheme in ["unix", "journal+unix"]:
+            with self.subTest(scheme=scheme):
+                sock, path = self._dgram(f"{scheme}.sock")
+                with sock:
+                    env = self._env(
+                        EB_KEEP_LOGS_SYSLOG=f"{scheme}://{path}",
+                        BLESS_RUN_UUID=run_id,
+                        **job,
+                    )
+                    failed = self._run(["failed", "7", "Foo-1.0", self.logdir], env)
+                    self.assertEqual(failed.returncode, 0, failed.stderr)
+                    raw = sock.recv(65536)
+                    self.assertNotIn(b"secret-license", raw)
+                    if scheme == "unix":
+                        match = RFC5424_RE.fullmatch(raw.decode())
+                        self.assertIsNotNone(match)
+                        self.assertEqual(match.group(6), "EB_KEEP_FAILED")
+                        data = _parse_sd(match.group(7))
+                        self.assertEqual(data["runUuid"], run_id)
+                        self.assertEqual(data["status"], "7")
+                        self.assertEqual(data["job"], "54")
+                    else:
+                        data = _parse_journal(raw)
+                        self.assertEqual(data["MSGID"], "EB_KEEP_FAILED")
+                        self.assertEqual(data["BLESS_RUN_UUID"], run_id)
+                        self.assertEqual(data["EB_KEEP_STATUS"], "7")
+                        self.assertEqual(data["SLURM_JOB_ID"], "54")
+
+    def test_bad_or_absent_bless_run_id_never_prevents_failure_reporting(self):
+        sock, path = self._dgram("uuid-none.sock")
+        with sock:
+            empty = os.path.join(self.work, "empty")
+            os.makedirs(empty)
+            for value in [
+                None, "", "extra-line\nprivate", "0" * 36,
+                "28655c71-b782-4a67-9a96-f135397b369z",
+                "28655c71-b782-4a67-0a96-f135397b3692",
+                "28655c71-b782-3a67-9a96-f135397b3692",
+            ]:
+                with self.subTest(value=value):
+                    env = self._env(PATH=empty, EB_KEEP_LOGS_SYSLOG=f"unix://{path}")
+                    env.pop("BLESS_RUN_UUID", None)
+                    if value is not None:
+                        env["BLESS_RUN_UUID"] = value
+                    result = self._run(["failed", "1", "Missing-1.0", self.logdir], env)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    raw = sock.recv(65536)
+                    self.assertNotIn(b"private", raw)
+                    match = RFC5424_RE.fullmatch(raw.decode())
+                    self.assertIsNotNone(match)
+                    self.assertEqual(match.group(6), "EB_KEEP_NONE")
+                    self.assertNotIn("runUuid", _parse_sd(match.group(7)))
+
     def test_custom_syslog_pen_and_invalid_pen_refused(self):
         sock, path = self._dgram("pen.sock")
         try:
