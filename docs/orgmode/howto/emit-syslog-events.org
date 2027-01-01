@@ -86,6 +86,24 @@ For a kept failure, =MSGID= reads =EB_KEEP_FAILED=. Inspect =EB_KEEP_NAME=,
 =EB_KEEP_KEPT= and =EB_KEEP_LICENSED=. The journal reserves =MESSAGE_ID=
 for a different, fixed-width identifier.
 
+** Test the receiver in a private directory
+
+Run this check with =eb=, =bless= (0.7.0 or newer), =eb-keep-logs= and
+=rsyslogd= on the search path. The receiver needs =imuxsock= and
+=mmpstrucdata=. Run as an ordinary user. Only the temporary socket
+receives the events. The command leaves the system logger alone.
+
+#+begin_src bash
+KEEP_BIN="$PWD/zig-out/bin/eb-keep-logs" \
+  uv run --no-project --with opentelemetry-proto==1.46.2 \
+  python tools/check-run-events.py
+#+end_src
+
+The script checks two dry runs of an incomplete easyconfig, a successful
+version query and a missing log. It compares the warnings with decoded
+OTLP requests. Outside Slurm it supplies a sample job number. Paths to
+the programs can also come from =EB_BIN=, =BLESS_BIN= and =RSYSLOG_BIN=.
+
 ** If it fails
 
 | Symptom | Cause | Fix |
